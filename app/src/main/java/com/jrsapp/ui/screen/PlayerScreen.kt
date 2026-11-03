@@ -547,8 +547,20 @@ private fun NativePlayer(
     val isCastingState = rememberUpdatedState(isCasting)
 
     DisposableEffect(lifecycleOwner, exoPlayer) {
+        var resumeAtLiveEdge = false
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && !userPausedState.value && !isCastingState.value) {
+            val shouldPlay = !userPausedState.value && !isCastingState.value
+            if (event == Lifecycle.Event.ON_STOP && shouldPlay) {
+                // 直播退后台直接停止拉流；点播只暂停，保留进度
+                resumeAtLiveEdge = exoPlayer.isCurrentMediaItemLive
+                if (resumeAtLiveEdge) exoPlayer.stop() else exoPlayer.pause()
+            }
+            if (event == Lifecycle.Event.ON_RESUME && shouldPlay) {
+                if (resumeAtLiveEdge) {
+                    resumeAtLiveEdge = false
+                    // 重新设置同一媒体项会重置进度，拿到新播放列表后从直播最新位置开始
+                    exoPlayer.currentMediaItem?.let { exoPlayer.setMediaItem(it) }
+                }
                 when (exoPlayer.playbackState) {
                     Player.STATE_IDLE -> { exoPlayer.prepare(); exoPlayer.play() }
                     Player.STATE_ENDED -> { exoPlayer.seekToDefaultPosition(); exoPlayer.prepare(); exoPlayer.play() }
