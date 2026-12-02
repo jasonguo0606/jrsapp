@@ -1,6 +1,7 @@
 package com.jrsapp.ui.screen
 
 import android.os.SystemClock
+import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.jrsapp.data.model.Match
@@ -14,7 +15,8 @@ import kotlinx.coroutines.launch
 enum class LeagueFilter(val label: String) {
     ALL("全部篮球"),
     NBA("NBA"),
-    CBA("CBA")
+    CBA("CBA"),
+    F1("F1")
 }
 
 sealed class MatchListUiState {
@@ -33,14 +35,14 @@ sealed class MatchListUiState {
 }
 
 class MatchListViewModel(
-    private val repository: MatchRepository = MatchRepository()
+    private val savedState: SavedStateHandle
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<MatchListUiState>(MatchListUiState.Loading)
     val uiState: StateFlow<MatchListUiState> = _uiState
 
-    private val _filter = MutableStateFlow(LeagueFilter.ALL)
-    val filter: StateFlow<LeagueFilter> = _filter
+    private val repository = MatchRepository()
+    val filter = savedState.getStateFlow("league", LeagueFilter.ALL)
 
     private val _currentDomain = MutableStateFlow(MatchRepository.PRIMARY_DOMAIN)
     val currentDomain = _currentDomain.asStateFlow()
@@ -114,15 +116,15 @@ class MatchListViewModel(
     }
 
     fun setFilter(f: LeagueFilter) {
-        _filter.value = f
+        savedState["league"] = f
         if (_uiState.value is MatchListUiState.Success) applyFilter()
     }
 
     private fun applyFilter() {
-        val filtered = when (_filter.value) {
+        val filtered = when (filter.value) {
             LeagueFilter.NBA -> allMatches.filter { MatchParser.isNba(it.league) }
             LeagueFilter.CBA -> allMatches.filter { MatchParser.isCba(it.league) }
-            LeagueFilter.ALL -> allMatches
+            LeagueFilter.ALL, LeagueFilter.F1 -> allMatches
         }
         _uiState.value = when (val current = _uiState.value) {
             is MatchListUiState.Success -> current.copy(matches = filtered)

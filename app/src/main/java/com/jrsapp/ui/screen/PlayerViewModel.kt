@@ -5,7 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.jrsapp.data.model.DlnaDevice
-import com.jrsapp.data.model.Match
+import com.jrsapp.data.model.PlaybackEvent
 import com.jrsapp.data.model.StreamLink
 import com.jrsapp.data.model.VideoSource
 import com.jrsapp.data.parser.PlaybackPageParser
@@ -35,7 +35,7 @@ data class PlayerUiState(
 )
 
 class PlayerViewModel(
-    private val match: Match,
+    private val event: PlaybackEvent,
     private val playbackRepository: PlaybackRepository = PlaybackRepository(),
     private val dlnaRepository: DlnaRepository
 ) : ViewModel() {
@@ -51,7 +51,21 @@ class PlayerViewModel(
     private var recoveryAttempted = false
 
     init {
-        loadLinePage(0)
+        if (event is PlaybackEvent.Basketball) loadLinePage(0)
+    }
+
+    fun playChannel() {
+        val state = _uiState.value
+        if (event is PlaybackEvent.Videoland && state.currentSource == null && !state.resolvingSource) {
+            resolvePrimaryLineDirectly(0, PlaybackEvent.Videoland.PAGE_URL)
+        }
+    }
+
+    fun leaveChannel() {
+        if (event is PlaybackEvent.Videoland) {
+            ++playbackRequestId
+            _uiState.value = PlayerUiState()
+        }
     }
 
     fun discoverDevices() {
@@ -95,7 +109,7 @@ class PlayerViewModel(
             dlnaRepository.startCasting(
                 device = device,
                 source = source,
-                title = "${match.homeTeam} vs ${match.awayTeam}"
+                title = event.title
             ).onSuccess {
                 _uiState.value = _uiState.value.copy(
                     selectedDlnaDevice = device,
@@ -151,7 +165,9 @@ class PlayerViewModel(
     }
 
     fun retry() {
-        if (_uiState.value.subLines.isNotEmpty()) {
+        if (event is PlaybackEvent.Videoland) {
+            playChannel()
+        } else if (_uiState.value.subLines.isNotEmpty()) {
             val index = if (autoFallbackEnabled) 0 else _uiState.value.selectedSubLineIndex.coerceAtLeast(0)
             resolveSubLine(index, allowFallback = autoFallbackEnabled)
         } else {
@@ -190,7 +206,7 @@ class PlayerViewModel(
 
         if (!recoveryAttempted) {
             val pageUrl = state.subLines.getOrNull(state.selectedSubLineIndex)?.url
-                ?: match.streamUrls.getOrNull(state.selectedLineIndex)?.url
+                ?: event.lines.getOrNull(state.selectedLineIndex)?.url
             if (pageUrl != null) {
                 recoveryAttempted = true
                 val requestId = ++playbackRequestId
@@ -246,7 +262,7 @@ class PlayerViewModel(
                 resolvingSource = false,
                 currentSource = null,
                 webPageUrl = null,
-                errorMessage = message
+                errorMessage = if (event is PlaybackEvent.Videoland) "纬来体育暂时无法播放，请重试" else message
             )
         }
     }
@@ -254,7 +270,7 @@ class PlayerViewModel(
     private fun loadLinePage(index: Int) {
         val requestId = ++playbackRequestId
         recoveryAttempted = false
-        val line = match.streamUrls.getOrNull(index)
+        val line = event.lines.getOrNull(index)
         Log.d(TAG, "loadLinePage index=$index line=${line?.label} url=${redactedUrl(line?.url)}")
         _uiState.value = _uiState.value.copy(
             selectedLineIndex = index,
@@ -426,7 +442,7 @@ class PlayerViewModel(
             dlnaRepository.startCasting(
                 device = device,
                 source = source,
-                title = "${match.homeTeam} vs ${match.awayTeam}"
+                title = event.title
             ).onSuccess {
                 _uiState.value = _uiState.value.copy(
                     castingInProgress = false,
@@ -444,13 +460,13 @@ class PlayerViewModel(
 }
 
 class PlayerViewModelFactory(
-    private val match: Match,
+    private val event: PlaybackEvent,
     private val dlnaRepository: DlnaRepository
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         return PlayerViewModel(
-            match = match,
+            event = event,
             dlnaRepository = dlnaRepository
         ) as T
     }

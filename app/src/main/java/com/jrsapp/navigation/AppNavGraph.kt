@@ -3,6 +3,8 @@ package com.jrsapp.navigation
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import com.jrsapp.data.model.PlaybackEvent
 import com.jrsapp.data.model.Match
 import com.jrsapp.data.model.StreamLink
 import com.jrsapp.ui.screen.MatchListScreen
@@ -12,15 +14,22 @@ import com.jrsapp.ui.screen.PlayerScreen
 fun AppNavGraph() {
     var selectedMatch by rememberSaveable(stateSaver = matchSaver()) { mutableStateOf<Match?>(null) }
 
-    if (selectedMatch == null) {
-        MatchListScreen(
-            onMatchClick = { match -> selectedMatch = match }
-        )
+    var channel by rememberSaveable { mutableStateOf<PlaybackEvent.Videoland?>(null) }
+    val listState = rememberSaveableStateHolder()
+    val event = channel ?: selectedMatch?.let { PlaybackEvent.Basketball(it) }
+
+    if (event == null) {
+        listState.SaveableStateProvider("list") {
+            MatchListScreen(
+                onMatchClick = { selectedMatch = it },
+                onChannelClick = { channel = PlaybackEvent.Videoland(it) }
+            )
+        }
     } else {
-        PlayerScreen(
-            match = selectedMatch!!,
-            onBack = { selectedMatch = null }
-        )
+        PlayerScreen(event, onBack = {
+            selectedMatch = null
+            channel = null
+        })
     }
 }
 

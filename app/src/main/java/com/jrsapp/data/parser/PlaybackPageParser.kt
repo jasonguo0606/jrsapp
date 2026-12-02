@@ -118,6 +118,22 @@ object PlaybackPageParser {
         return !normalized.contains("主播") && !normalized.contains("解说")
     }
 
+    fun extractVideolandChannel(html: String, pageUrl: String): List<VideoSource> {
+        val frame = Jsoup.parse(html, pageUrl).selectFirst("iframe#myplayer[src]")?.absUrl("src")
+            ?: return emptyList()
+        val uri = Uri.parse(frame)
+        if (uri.scheme != "https" || uri.path != "/player/pap.html") return emptyList()
+        val encoded = extractRawQueryValue(frame, "id")?.let(Uri::decode) ?: return emptyList()
+        fun decode(value: String) = Base64.getDecoder().decode(value).toString(Charsets.UTF_8)
+        val media = runCatching { decode(decode(encoded).reversed()).reversed() }.getOrNull()
+            ?: return emptyList()
+        val mediaUri = Uri.parse(media)
+        if (mediaUri.scheme != "https" || mediaUri.host.isNullOrBlank() || mediaUri.path != "/live/vl.m3u8") {
+            return emptyList()
+        }
+        return listOf(VideoSource(media, VideoSourceType.HLS, "纬来体育", referer = frame))
+    }
+
     fun extractVideoSources(html: String, pageUrl: String): List<VideoSource> {
         val normalizedHtml = html.replace("\\/", "/")
         val doc = Jsoup.parse(normalizedHtml, pageUrl)

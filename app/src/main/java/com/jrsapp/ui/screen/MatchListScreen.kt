@@ -32,6 +32,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jrsapp.data.model.F1Session
 import com.jrsapp.data.model.Match
 import com.jrsapp.ui.theme.JrsColors
 import com.jrsapp.ui.theme.JrsFonts
@@ -45,6 +46,8 @@ private const val CLOCK_TICK_MILLIS = 30_000L
 @Composable
 fun MatchListScreen(
     onMatchClick: (Match) -> Unit,
+    onChannelClick: (F1Session?) -> Unit,
+    f1ViewModel: F1ScheduleViewModel = viewModel(),
     viewModel: MatchListViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -52,7 +55,14 @@ fun MatchListScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    LaunchedEffect(lifecycleOwner) {
+    val day = Instant.ofEpochMilli(nowMillis).atZone(F1Session.BEIJING).toLocalDate()
+    val f1Schedule by f1ViewModel.schedule.collectAsStateWithLifecycle()
+    LaunchedEffect(filter, day) {
+        if (filter == LeagueFilter.F1) f1ViewModel.load(day)
+    }
+
+    LaunchedEffect(lifecycleOwner, filter) {
+        if (filter == LeagueFilter.F1) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 viewModel.refreshIfStale()
@@ -71,7 +81,9 @@ fun MatchListScreen(
     }
 
     Scaffold(
-        topBar = { ListHeader(onRefresh = { viewModel.loadMatches() }) },
+        topBar = { ListHeader(onRefresh = {
+            if (filter == LeagueFilter.F1) f1ViewModel.load(day, refresh = true) else viewModel.loadMatches()
+        }) },
         containerColor = JrsColors.Background
     ) { padding ->
         Column(
@@ -82,7 +94,9 @@ fun MatchListScreen(
             LeagueSegmentedControl(selected = filter, onSelect = { viewModel.setFilter(it) })
 
             Box(modifier = Modifier.fillMaxSize()) {
-                when (val state = uiState) {
+                if (filter == LeagueFilter.F1) {
+                    F1ScheduleContent(f1Schedule, onChannelClick)
+                } else when (val state = uiState) {
                     is MatchListUiState.Loading -> CircularProgressIndicator(
                         modifier = Modifier.align(Alignment.Center),
                         color = JrsColors.Accent
@@ -130,7 +144,7 @@ private fun ListHeader(onRefresh: () -> Unit) {
                 letterSpacing = 1.sp
             )
             Text(
-                text = "篮球直播",
+                text = "体育直播",
                 color = JrsColors.TextPrimary,
                 fontSize = 17.sp,
                 fontWeight = FontWeight.Bold,

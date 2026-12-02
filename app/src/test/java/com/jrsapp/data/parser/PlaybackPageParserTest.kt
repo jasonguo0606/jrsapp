@@ -15,6 +15,19 @@ class PlaybackPageParserTest {
     private val expectedMedia = "https://video.example/live/test.m3u8?token=sample"
 
     @Test
+    fun resolvesOnlyTheVideolandPlayerWithItsOwnReferer() {
+        val media = "https://cdn.example/live/vl.m3u8?token=sample+value&ts=123"
+        fun encode(value: String) = java.util.Base64.getEncoder().encodeToString(value.toByteArray())
+        val id = encode(encode(media.reversed()).reversed())
+        val frame = "https://player.example/player/pap.html?id=$id"
+        val html = """<video src="https://ads.example/promo.mp4"></video><iframe id="myplayer" src="$frame"></iframe>"""
+        val sources = PlaybackPageParser.extractVideolandChannel(html, "https://m.jrskk.com/wlty.html")
+        assertEquals(media, sources.single().url)
+        assertEquals(frame, sources.single().referer)
+        assertTrue(PlaybackPageParser.extractVideolandChannel(html.replace(id, "invalid"), pageUrl).isEmpty())
+    }
+
+    @Test
     fun keepsOnlyNonCommentarySubLines() {
         val html = """
             <a data-play="/play/sm.html?id=412">主播解说①</a>

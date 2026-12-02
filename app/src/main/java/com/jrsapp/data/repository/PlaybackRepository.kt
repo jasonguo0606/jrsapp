@@ -1,6 +1,7 @@
 package com.jrsapp.data.repository
 
 import android.util.Log
+import com.jrsapp.data.model.PlaybackEvent
 import com.jrsapp.data.model.PlaybackPage
 import com.jrsapp.data.model.VideoSource
 import com.jrsapp.data.parser.PlaybackPageParser
@@ -34,6 +35,10 @@ class PlaybackRepository(
             runCatching {
                 require(pageUrl.isNotBlank()) { "直播线路为空" }
                 Log.d(TAG, "resolveVideoSources start pageUrl=${redactedUrl(pageUrl)}")
+                if (pageUrl == PlaybackEvent.Videoland.PAGE_URL) {
+                    val html = fetchHtml(url = pageUrl, referer = pageUrl)
+                    return@runCatching PlaybackPageParser.extractVideolandChannel(html, pageUrl)
+                }
                 resolveRecursively(
                     pageUrl = pageUrl,
                     referer = pageUrl,

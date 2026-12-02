@@ -35,17 +35,18 @@ private val TileShape = RoundedCornerShape(14.dp)
 private val MonthDayTime = Regex("""(\d{1,2})-(\d{1,2})\s+(.+)""")
 
 // "11-03 08:00" → "11月3日 08:00"
-private fun headerTime(time: String): String =
+internal fun headerTime(time: String): String =
     MonthDayTime.matchEntire(time.trim())?.destructured
         ?.let { (month, day, clock) -> "${month.toInt()}月${day.toInt()}日 $clock" }
         ?: time.trim()
 
 @Composable
 internal fun PlayerHeader(
-    match: Match,
+    title: String,
+    subtitle: String,
     isCasting: Boolean,
     onBack: () -> Unit,
-    onCast: () -> Unit
+    onCast: (() -> Unit)?
 ) {
     Row(
         modifier = Modifier
@@ -60,7 +61,7 @@ internal fun PlayerHeader(
         }
         Column(modifier = Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "${match.homeTeam} vs ${match.awayTeam}",
+                text = title,
                 color = JrsColors.TextPrimary,
                 fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
@@ -68,14 +69,14 @@ internal fun PlayerHeader(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = listOf(match.league, headerTime(match.time)).filter { it.isNotBlank() }.joinToString(" · "),
+                text = subtitle,
                 color = JrsColors.TextMuted,
                 fontFamily = JrsFonts.Condensed,
                 fontSize = 13.sp,
                 letterSpacing = 1.sp
             )
         }
-        CircleIconButton(onClick = onCast) {
+        if (onCast == null) Spacer(Modifier.size(44.dp)) else CircleIconButton(onClick = onCast) {
             Icon(
                 Icons.Default.Cast,
                 contentDescription = if (isCasting) "投屏中" else "投屏",

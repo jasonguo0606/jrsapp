@@ -92,7 +92,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
-import com.jrsapp.data.model.Match
+import com.jrsapp.data.model.PlaybackEvent
 import com.jrsapp.data.model.VideoSource
 import com.jrsapp.data.repository.DlnaRepository
 import com.jrsapp.ui.theme.JrsColors
@@ -115,15 +115,22 @@ private val PTextStream = JrsColors.Accent
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
-    match: Match,
+    event: PlaybackEvent,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
     val dlnaRepository = remember(context) { DlnaRepository(context) }
     val viewModel: PlayerViewModel = viewModel(
-        key = match.id,
-        factory = PlayerViewModelFactory(match, dlnaRepository)
+        key = event.id,
+        factory = PlayerViewModelFactory(event, dlnaRepository)
     )
+    if (event is PlaybackEvent.Videoland) {
+        LaunchedEffect(viewModel) { viewModel.playChannel() }
+    }
+    val exitPlayer = {
+        viewModel.leaveChannel()
+        onBack()
+    }
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val player = rememberNativePlayer(uiState.currentSource, viewModel::onPlaybackError)
     val webView = remember(context, uiState.webPageUrl) {
@@ -218,7 +225,7 @@ fun PlayerScreen(
         if (isFullscreen) {
             isFullscreenState.value = false
         } else {
-            onBack()
+            exitPlayer()
         }
     }
 
@@ -243,7 +250,6 @@ fun PlayerScreen(
             webView = webView,
             userPaused = userPaused,
             onUserPauseChange = { userPaused = it },
-            resolving = uiState.loadingPlaybackPage || uiState.resolvingSource,
             errorMessage = uiState.errorMessage,
             onRetry = viewModel::retry,
             onExitFullscreen = { isFullscreenState.value = false },
@@ -259,13 +265,19 @@ fun PlayerScreen(
             .verticalScroll(rememberScrollState())
     ) {
         PlayerHeader(
-            match = match,
+            title = event.title,
+            subtitle = when (event) {
+                is PlaybackEvent.Basketball -> listOf(event.match.league, headerTime(event.match.time))
+                    .filter { it.isNotBlank() }.joinToString(" · ")
+                is PlaybackEvent.Videoland -> event.session?.let { "${it.format("M月d日 E HH:mm")} · 北京时间" }
+                    ?: "频道直播"
+            },
             isCasting = uiState.selectedDlnaDevice != null,
-            onBack = onBack,
-            onCast = {
+            onBack = exitPlayer,
+            onCast = if (event is PlaybackEvent.Basketball) ({
                 showCastDialog = true
                 viewModel.discoverDevices()
-            }
+            }) else null
         )
 
         if (uiState.selectedDlnaDevice != null || uiState.castMessage != null) {
@@ -284,7 +296,6 @@ fun PlayerScreen(
             webView = webView,
             userPaused = userPaused,
             onUserPauseChange = { userPaused = it },
-            resolving = uiState.loadingPlaybackPage || uiState.resolvingSource,
             errorMessage = uiState.errorMessage,
             onRetry = viewModel::retry,
             fullscreen = false,
@@ -292,6 +303,13 @@ fun PlayerScreen(
             isCasting = uiState.selectedDlnaDevice != null
         )
 
+        val match = when (event) {
+            is PlaybackEvent.Basketball -> event.match
+            is PlaybackEvent.Videoland -> {
+                F1ChannelInfo(event.session)
+                return@Column
+            }
+        }
         MatchInfoStrip(match = match, nowMillis = nowMillis)
 
         Spacer(modifier = Modifier.height(20.dp))
@@ -339,7 +357,6 @@ private fun NativePlayerSection(
     webView: WebView?,
     userPaused: Boolean,
     onUserPauseChange: (Boolean) -> Unit,
-    resolving: Boolean,
     errorMessage: String?,
     onRetry: () -> Unit,
     fullscreen: Boolean,
@@ -376,7 +393,12 @@ private fun NativePlayerSection(
                     modifier = Modifier.fillMaxSize()
                 )
                 webView != null -> WebSourceResolverView(webView)
-                resolving -> Column(
+                errorMessage != null -> PlayerErrorView(
+                    message = errorMessage,
+                    onRetry = onRetry,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+                else -> Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -384,17 +406,6 @@ private fun NativePlayerSection(
                     CircularProgressIndicator(color = PAmber, modifier = Modifier.size(30.dp))
                     Text("正在接入直播…", color = PTextSub, fontSize = 13.sp)
                 }
-                errorMessage != null -> PlayerErrorView(
-                    message = errorMessage,
-                    onRetry = onRetry,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-                else -> Text(
-                    text = "暂无可播放视频源",
-                    color = PTextSub,
-                    fontSize = 14.sp,
-                    modifier = Modifier.align(Alignment.Center)
-                )
             }
         }
     }
@@ -674,7 +685,6 @@ private fun FullscreenPlayerLayout(
     webView: WebView?,
     userPaused: Boolean,
     onUserPauseChange: (Boolean) -> Unit,
-    resolving: Boolean,
     errorMessage: String?,
     onRetry: () -> Unit,
     onExitFullscreen: () -> Unit,
@@ -692,7 +702,6 @@ private fun FullscreenPlayerLayout(
             webView = webView,
             userPaused = userPaused,
             onUserPauseChange = onUserPauseChange,
-            resolving = resolving,
             errorMessage = errorMessage,
             onRetry = onRetry,
             fullscreen = true,
@@ -948,6 +957,10 @@ private fun buildPlayerLogger(player: ExoPlayer, onError: () -> Unit): Player.Li
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             Log.d(PLAYER_TAG, "isPlayingChanged=$isPlaying")
+        }
+
+        override fun onRenderedFirstFrame() {
+            Log.d(PLAYER_TAG, "renderedFirstFrame")
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
