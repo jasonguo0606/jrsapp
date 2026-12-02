@@ -3,47 +3,45 @@ package com.jrsapp.ui.screen
 import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import coil.compose.AsyncImage
 import com.jrsapp.data.model.Match
+import com.jrsapp.ui.theme.JrsColors
+import com.jrsapp.ui.theme.JrsFonts
 import kotlinx.coroutines.delay
+import java.time.Instant
+import java.time.format.TextStyle
+import java.util.Locale
 
-private val BgBase      = Color(0xFF030303)
-private val Divider1    = Color(0xFF242424)
-private val Amber       = Color(0xFFF5A623)
-private val LiveGreen   = Color(0xFF39FF14)
-private val TextTeam    = Color(0xFFF2F2F2)
-private val TextLeague  = Color(0xFF969696)
-private val TextTime    = Color(0xFF929292)
-private val TextStream  = Color(0xFF4FC3F7)
-private val TabOff      = Color(0xFF999999)
-private val MatchDatePattern = Regex("""\d{1,2}-\d{1,2}""")
+private const val CLOCK_TICK_MILLIS = 30_000L
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MatchListScreen(
     onMatchClick: (Match) -> Unit,
@@ -52,6 +50,7 @@ fun MatchListScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val filter  by viewModel.filter.collectAsStateWithLifecycle()
     val lifecycleOwner = LocalLifecycleOwner.current
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
     LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -61,47 +60,32 @@ fun MatchListScreen(
             }
         }
     }
+    // 「已开赛 x 分钟」和倒计时随时间推进
+    LaunchedEffect(lifecycleOwner) {
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                nowMillis = System.currentTimeMillis()
+                delay(CLOCK_TICK_MILLIS)
+            }
+        }
+    }
 
     Scaffold(
-        topBar = {
-            Column {
-                TopAppBar(
-                    title = {
-                        Text(
-                            text = "JRS 篮球直播",
-                            fontSize = 23.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = 1.sp,
-                            color = Amber
-                        )
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = BgBase,
-                        titleContentColor = Amber
-                    ),
-                    actions = {
-                        IconButton(onClick = { viewModel.loadMatches() }) {
-                            Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = TextLeague)
-                        }
-                    }
-                )
-                HorizontalDivider(thickness = 1.dp, color = Divider1)
-            }
-        },
-        containerColor = BgBase
+        topBar = { ListHeader(onRefresh = { viewModel.loadMatches() }) },
+        containerColor = JrsColors.Background
     ) { padding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            ScoreboardTabs(selected = filter, onSelect = { viewModel.setFilter(it) })
+            LeagueSegmentedControl(selected = filter, onSelect = { viewModel.setFilter(it) })
 
             Box(modifier = Modifier.fillMaxSize()) {
                 when (val state = uiState) {
                     is MatchListUiState.Loading -> CircularProgressIndicator(
                         modifier = Modifier.align(Alignment.Center),
-                        color = Amber
+                        color = JrsColors.Accent
                     )
 
                     is MatchListUiState.Error -> ErrorView(
@@ -113,212 +97,241 @@ fun MatchListScreen(
                         modifier = Modifier.align(Alignment.Center)
                     )
 
-                    is MatchListUiState.Success -> {
-                        Column(modifier = Modifier.fillMaxSize()) {
-                            Text(
-                                text = if (state.refreshing) "正在更新比赛…" else
-                                    "更新于 ${DateFormat.format("HH:mm", state.updatedAtMillis)}",
-                                color = TextTime,
-                                fontSize = 12.sp,
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
-                            )
-                            if (state.refreshError != null) {
-                                Text(
-                                    text = "更新失败，仍显示上次比赛列表",
-                                    color = Amber,
-                                    fontSize = 12.sp,
-                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
-                                )
-                            }
-                            if (state.matches.isEmpty()) {
-                                Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                                    Text("暂无 ${filter.label} 比赛", color = TextLeague, fontSize = 14.sp)
-                                }
-                            } else {
-                                MatchList(matches = state.matches, onMatchClick = onMatchClick)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ScoreboardTabs(selected: LeagueFilter, onSelect: (LeagueFilter) -> Unit) {
-    Column {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(BgBase)
-        ) {
-            LeagueFilter.entries.forEach { f ->
-                val isSelected = f == selected
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { onSelect(f) },
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = f.label,
-                        modifier = Modifier.padding(vertical = 14.dp),
-                        color = if (isSelected) Amber else TabOff,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(2.dp)
-                            .background(if (isSelected) Amber else Color.Transparent)
+                    is MatchListUiState.Success -> MatchListContent(
+                        state = state,
+                        filter = filter,
+                        nowMillis = nowMillis,
+                        onMatchClick = onMatchClick
                     )
                 }
             }
         }
-        HorizontalDivider(thickness = 1.dp, color = Divider1)
     }
 }
 
 @Composable
-private fun MatchList(matches: List<Match>, onMatchClick: (Match) -> Unit) {
-    LazyColumn(
-        contentPadding = PaddingValues(bottom = 24.dp)
-    ) {
-        var start = 0
-        while (start < matches.size) {
-            val date = matchDateKey(matches[start].time)
-            var end = start + 1
-            while (end < matches.size && matchDateKey(matches[end].time) == date) end++
-            if (date != null) {
-                val count = end - start
-                item(key = "date-$start") { MatchDateHeader(date, count) }
-            }
-            items(matches.subList(start, end), key = { it.id }) { match ->
-                ScoreboardCard(match = match, onClick = { onMatchClick(match) })
-            }
-            start = end
-        }
-    }
-}
-
-@Composable
-private fun MatchDateHeader(date: String, count: Int) {
+private fun ListHeader(onRefresh: () -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(JrsColors.Background)
+            .statusBarsPadding()
+            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(date.replace("-", "月") + "日", color = TextTeam, fontSize = 19.sp, fontWeight = FontWeight.Bold)
-        Text("共 $count 场比赛", color = TextTime, fontSize = 12.sp)
-    }
-    HorizontalDivider(thickness = 1.dp, color = Divider1)
-}
-
-@Composable
-private fun ScoreboardCard(match: Match, onClick: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClickLabel = "查看 ${match.homeTeam} 对 ${match.awayTeam} 的播放线路", onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 18.dp)
-    ) {
-        Box(modifier = Modifier.fillMaxWidth()) {
-            Text(match.league, color = TextLeague, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(
-                text = match.time.substringAfter(' ', match.time),
-                color = TextTeam,
-                fontSize = 19.sp,
+                text = "JRS",
+                color = JrsColors.Accent,
+                fontFamily = JrsFonts.CondensedBold,
                 fontWeight = FontWeight.Bold,
-                modifier = Modifier.align(Alignment.Center)
+                fontSize = 32.sp,
+                letterSpacing = 1.sp
             )
-            if (match.isLive) LiveIndicator(modifier = Modifier.align(Alignment.CenterEnd))
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                ScoreboardLogo(url = match.homeLogoUrl)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(match.homeTeam, color = TextTeam, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
             Text(
-                text = match.score.takeIf { match.isLive && it.isNotBlank() } ?: "VS",
-                color = if (match.isLive && match.score.isNotBlank()) Amber else TextTime,
-                fontSize = if (match.isLive && match.score.isNotBlank()) 17.sp else 14.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 8.dp)
+                text = "篮球直播",
+                color = JrsColors.TextPrimary,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.padding(bottom = 5.dp)
             )
-            Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End) {
-                Text(match.awayTeam, color = TextTeam, fontSize = 16.sp, fontWeight = FontWeight.Bold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Spacer(modifier = Modifier.width(8.dp))
-                ScoreboardLogo(url = match.awayLogoUrl)
-            }
         }
-
-        if (match.streamUrls.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(16.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = TextStream, modifier = Modifier.size(20.dp))
-                Spacer(modifier = Modifier.width(5.dp))
-                Text("${match.streamUrls.size} 条播放线路", color = TextStream, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = TextStream, modifier = Modifier.size(18.dp))
-            }
+        IconButton(
+            onClick = onRefresh,
+            modifier = Modifier
+                .size(44.dp)
+                .border(1.dp, JrsColors.Outline, CircleShape)
+                .background(JrsColors.Card, CircleShape)
+        ) {
+            Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = JrsColors.TextSecondary)
         }
     }
-    HorizontalDivider(thickness = 1.dp, color = Divider1, modifier = Modifier.padding(horizontal = 16.dp))
 }
 
 @Composable
-private fun LiveIndicator(modifier: Modifier = Modifier) {
-    var dotVisible by remember { mutableStateOf(true) }
-    LaunchedEffect(Unit) {
-        while (true) {
-            delay(800)
-            dotVisible = !dotVisible
-        }
-    }
+private fun LeagueSegmentedControl(selected: LeagueFilter, onSelect: (LeagueFilter) -> Unit) {
     Row(
-        modifier = modifier,
-        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(JrsColors.Card)
+            .padding(4.dp),
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(5.dp)
-                .background(
-                    color = if (dotVisible) LiveGreen else Color.Transparent,
-                    shape = CircleShape
+        LeagueFilter.entries.forEach { f ->
+            val isSelected = f == selected
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(40.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isSelected) JrsColors.Accent else Color.Transparent)
+                    .clickable(role = Role.Tab) { onSelect(f) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = f.label,
+                    color = if (isSelected) JrsColors.OnAccent else JrsColors.TextSecondary,
+                    fontSize = 15.sp,
+                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                    fontFamily = if (f == LeagueFilter.ALL) null else JrsFonts.Condensed
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MatchListContent(
+    state: MatchListUiState.Success,
+    filter: LeagueFilter,
+    nowMillis: Long,
+    onMatchClick: (Match) -> Unit
+) {
+    val sections = remember(state.matches, nowMillis) {
+        MatchSchedule.sections(state.matches, nowMillis, MatchSchedule.SITE_ZONE)
+    }
+    var earlierExpanded by rememberSaveable { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        StatusLine(state = state, nowMillis = nowMillis)
+        if (state.refreshError != null) {
+            Text(
+                text = "更新失败，仍显示上次比赛列表",
+                color = JrsColors.Accent,
+                fontSize = 12.sp,
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
+            )
+        }
+        if (state.matches.isEmpty()) {
+            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text("暂无 ${filter.label} 比赛", color = JrsColors.TextSecondary, fontSize = 14.sp)
+            }
+            return@Column
+        }
+        LazyColumn(
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            ongoingSection(sections.ongoing, onMatchClick)
+            upcomingSection(sections.upcoming, nowMillis, onMatchClick)
+            earlierSection(
+                matches = sections.earlier,
+                expanded = earlierExpanded,
+                onToggle = { earlierExpanded = !earlierExpanded },
+                onMatchClick = onMatchClick
+            )
+        }
+    }
+}
+
+private fun LazyListScope.ongoingSection(matches: List<TimedMatch>, onMatchClick: (Match) -> Unit) {
+    if (matches.isEmpty()) return
+    item(key = "ongoing-header") {
+        SectionHeader(title = "进行中", count = matches.size, caption = "开赛 4 小时内", showDot = true)
+    }
+    items(matches, key = { "ongoing-${it.match.id}" }) { item ->
+        OngoingMatchCard(item = item, onClick = { onMatchClick(item.match) })
+    }
+}
+
+private fun LazyListScope.upcomingSection(
+    matches: List<TimedMatch>,
+    nowMillis: Long,
+    onMatchClick: (Match) -> Unit
+) {
+    if (matches.isEmpty()) return
+    item(key = "upcoming-header") { SectionHeader(title = "即将开始", count = matches.size) }
+    items(matches, key = { "upcoming-${it.match.id}" }) { item ->
+        val countdown = MatchSchedule.countdownLabel(item.startMillis, nowMillis, MatchSchedule.SITE_ZONE)
+        CompactMatchRow(
+            match = item.match,
+            subtitle = "${item.match.league} · $countdown",
+            onClick = { onMatchClick(item.match) }
         )
-        Text(
-            text = "LIVE",
-            color = LiveGreen,
-            fontSize = 11.sp,
-            fontFamily = FontFamily.Monospace,
-            letterSpacing = 1.sp
+    }
+}
+
+private fun LazyListScope.earlierSection(
+    matches: List<TimedMatch>,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    onMatchClick: (Match) -> Unit
+) {
+    if (matches.isEmpty()) return
+    item(key = "earlier-toggle") {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 44.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClickLabel = if (expanded) "收起" else "展开", onClick = onToggle),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("开赛超过 4 小时 · ${matches.size} 场", color = JrsColors.TextSecondary, fontSize = 13.sp)
+            Icon(
+                imageVector = if (expanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                contentDescription = null,
+                tint = JrsColors.TextSecondary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+    if (!expanded) return
+    items(matches, key = { "earlier-${it.match.id}" }) { item ->
+        CompactMatchRow(
+            match = item.match,
+            subtitle = "${item.match.league} · ${startDateLabel(item.startMillis)}",
+            onClick = { onMatchClick(item.match) }
         )
     }
 }
 
 @Composable
-private fun ScoreboardLogo(url: String) {
-    AsyncImage(
-        model = url,
-        contentDescription = null,
-        contentScale = ContentScale.Fit,
-        modifier = Modifier
-            .size(42.dp)
-    )
+private fun SectionHeader(title: String, count: Int, caption: String? = null, showDot: Boolean = false) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (showDot) Box(Modifier.size(8.dp).background(JrsColors.Accent, CircleShape))
+            Text(title, color = JrsColors.TextPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text(
+                text = "$count",
+                color = JrsColors.TextMuted,
+                fontFamily = JrsFonts.Condensed,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+        }
+        if (caption != null) Text(caption, color = JrsColors.TextMuted, fontSize = 11.sp)
+    }
 }
 
-private fun matchDateKey(time: String): String? =
-    time.substringBefore(' ').takeIf { MatchDatePattern.matches(it) }
+@Composable
+private fun StatusLine(state: MatchListUiState.Success, nowMillis: Long) {
+    val today = Instant.ofEpochMilli(nowMillis).atZone(MatchSchedule.SITE_ZONE).toLocalDate()
+    val weekday = today.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.CHINA)
+    val updated = if (state.refreshing) "正在更新比赛…" else
+        "更新于 ${DateFormat.format("HH:mm", state.updatedAtMillis)}"
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text("${today.monthValue}月${today.dayOfMonth}日 $weekday · $updated", color = JrsColors.TextMuted, fontSize = 12.sp)
+        Text("共 ${state.matches.size} 场", color = JrsColors.TextMuted, fontSize = 12.sp)
+    }
+}
+
+private fun startDateLabel(startMillis: Long?): String {
+    if (startMillis == null) return "时间待定"
+    val date = Instant.ofEpochMilli(startMillis).atZone(MatchSchedule.SITE_ZONE).toLocalDate()
+    return "${date.monthValue}月${date.dayOfMonth}日"
+}
 
 @Composable
 private fun ErrorView(
@@ -334,38 +347,32 @@ private fun ErrorView(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text("比赛列表加载失败", color = TextTeam, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-        Text(
-            text = message,
-            color = TabOff,
-            fontSize = 13.sp
-        )
+        Text("比赛列表加载失败", color = JrsColors.TextPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+        Text(text = message, color = JrsColors.TextSecondary, fontSize = 13.sp)
         Text(
             text = "当前节点：$currentDomain",
-            color = TextStream,
+            color = JrsColors.TextMuted,
             fontSize = 12.sp,
             fontFamily = FontFamily.Monospace
         )
         Button(
             onClick = onRetry,
             modifier = Modifier.heightIn(min = 44.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Amber)
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = JrsColors.Accent)
         ) {
-            Text("重试", color = Color.Black, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("重试", color = JrsColors.OnAccent, fontSize = 14.sp, fontWeight = FontWeight.Bold)
         }
         if (backupDomains.isNotEmpty()) {
-            Text(
-                text = "备用节点",
-                color = TabOff,
-                fontSize = 13.sp
-            )
+            Text(text = "备用节点", color = JrsColors.TextSecondary, fontSize = 13.sp)
             backupDomains.forEach { domain ->
                 OutlinedButton(
                     onClick = { onSwitchDomain(domain) },
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                    border = BorderStroke(1.dp, Divider1)
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = JrsColors.TextPrimary),
+                    border = BorderStroke(1.dp, JrsColors.Outline)
                 ) {
-                    Text(domain, fontSize = 12.sp, fontFamily = FontFamily.Monospace, color = TextStream)
+                    Text(domain, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
                 }
             }
         }

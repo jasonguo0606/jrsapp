@@ -27,8 +27,6 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -48,24 +46,22 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Cast
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -99,22 +95,24 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import com.jrsapp.data.model.Match
 import com.jrsapp.data.model.VideoSource
 import com.jrsapp.data.repository.DlnaRepository
+import com.jrsapp.ui.theme.JrsColors
 import java.io.ByteArrayInputStream
 import kotlinx.coroutines.delay
 
 private const val PLAYER_TAG = "NativePlayer"
 
-private val PBgBase    = Color(0xFF030303)
-private val PBgCard    = Color(0xFF0C0C0C)
-private val PBdrCard   = Color(0xFF242424)
-private val PBdrLive   = Color(0xFF2A1A00)
-private val PDivider   = Color(0xFF242424)
-private val PAmber     = Color(0xFFF5A623)
-private val PTextTeam  = Color(0xFFF2F2F2)
-private val PTextSub   = Color(0xFF929292)
-private val PTextStream = Color(0xFF4FC3F7)
+private const val CLOCK_TICK_MILLIS = 30_000L
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+private val PBgBase    = JrsColors.Background
+private val PBgCard    = JrsColors.CompactCard
+private val PBdrCard   = JrsColors.CardBorder
+private val PBdrLive   = JrsColors.AccentContainer
+private val PAmber     = JrsColors.Accent
+private val PTextTeam  = JrsColors.TextPrimary
+private val PTextSub   = JrsColors.TextMuted
+private val PTextStream = JrsColors.Accent
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerScreen(
     match: Match,
@@ -185,6 +183,14 @@ fun PlayerScreen(
     val isFullscreen = isFullscreenState.value
     val activity = context.findActivity()
     var showCastDialog by rememberSaveable { mutableStateOf(false) }
+    var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            nowMillis = System.currentTimeMillis()
+            delay(CLOCK_TICK_MILLIS)
+        }
+    }
 
     LaunchedEffect(uiState.castMessage) {
         if (uiState.castMessage != null) {
@@ -252,47 +258,15 @@ fun PlayerScreen(
             .background(PBgBase)
             .verticalScroll(rememberScrollState())
     ) {
-        Column {
-            CenterAlignedTopAppBar(
-                title = {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "${match.homeTeam} vs ${match.awayTeam}",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = PTextTeam
-                        )
-                        Text(
-                            text = match.league,
-                            fontSize = 12.sp,
-                            color = PTextSub,
-                            letterSpacing = 1.sp
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = PTextTeam)
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = {
-                            showCastDialog = true
-                            viewModel.discoverDevices()
-                        }
-                    ) {
-                        Icon(
-                            Icons.Default.Cast,
-                            contentDescription = "投屏",
-                            tint = if (uiState.selectedDlnaDevice != null) PTextStream else PTextTeam
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = PBgBase)
-            )
-            HorizontalDivider(thickness = 1.dp, color = PDivider)
-        }
+        PlayerHeader(
+            match = match,
+            isCasting = uiState.selectedDlnaDevice != null,
+            onBack = onBack,
+            onCast = {
+                showCastDialog = true
+                viewModel.discoverDevices()
+            }
+        )
 
         if (uiState.selectedDlnaDevice != null || uiState.castMessage != null) {
             CastStatusCard(
@@ -318,40 +292,22 @@ fun PlayerScreen(
             isCasting = uiState.selectedDlnaDevice != null
         )
 
-        Spacer(modifier = Modifier.height(28.dp))
-        PlayerSectionTitle("切换线路")
-        Spacer(modifier = Modifier.height(14.dp))
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            match.streamUrls.forEachIndexed { index, link ->
-                val isSelected = index == uiState.selectedLineIndex
-                Box(
-                    modifier = Modifier
-                        .heightIn(min = 46.dp)
-                        .border(1.dp, if (isSelected) PAmber else PBdrCard)
-                        .background(if (isSelected) Color(0xFF241808) else PBgCard)
-                        .clickable { viewModel.selectLine(index) }
-                        .padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(
-                        text = link.label,
-                        color = if (isSelected) PAmber else PTextSub,
-                        fontSize = 14.sp,
-                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                    )
-                }
-            }
-        }
+        MatchInfoStrip(match = match, nowMillis = nowMillis)
+
+        Spacer(modifier = Modifier.height(20.dp))
+        PlayerSectionHeader("主线路", trailing = "共 ${match.streamUrls.size} 条")
+        Spacer(modifier = Modifier.height(12.dp))
+        MainLineGrid(
+            lines = match.streamUrls,
+            selectedIndex = uiState.selectedLineIndex,
+            onSelect = viewModel::selectLine
+        )
 
         when {
             uiState.loadingPlaybackPage -> {
                 Spacer(modifier = Modifier.height(16.dp))
                 Text(
-                    text = "正在加载直播线路…",
+                    text = "正在加载直播源…",
                     color = PTextSub,
                     fontSize = 13.sp,
                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -359,50 +315,20 @@ fun PlayerScreen(
             }
 
             uiState.subLines.isNotEmpty() -> {
-                Spacer(modifier = Modifier.height(28.dp))
-                PlayerSectionTitle("选择直播线路")
-                Spacer(modifier = Modifier.height(14.dp))
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    uiState.subLines.forEachIndexed { index, link ->
-                        val isSelected = index == uiState.selectedSubLineIndex
-                        Box(
-                            modifier = Modifier
-                                .heightIn(min = 46.dp)
-                                .border(1.dp, if (isSelected) PTextStream else PBdrCard)
-                                .background(if (isSelected) Color(0xFF081923) else PBgCard)
-                                .clickable { viewModel.selectSubLine(index) }
-                                .padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = link.label,
-                                color = if (isSelected) PTextStream else PTextSub,
-                                fontSize = 14.sp,
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
+                Spacer(modifier = Modifier.height(24.dp))
+                PlayerSectionHeader("直播源")
+                Spacer(modifier = Modifier.height(12.dp))
+                SubLineList(
+                    lines = uiState.subLines,
+                    selectedIndex = uiState.selectedSubLineIndex,
+                    onSelect = viewModel::selectSubLine
+                )
             }
         }
 
         Spacer(modifier = Modifier.height(24.dp))
-    }
-}
-
-@Composable
-private fun PlayerSectionTitle(title: String) {
-    Row(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(modifier = Modifier.size(width = 18.dp, height = 2.dp).background(PAmber))
-        Text(title, color = PTextTeam, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        PlaybackTip(hasSubLines = uiState.subLines.isNotEmpty())
+        Spacer(modifier = Modifier.height(24.dp))
     }
 }
 
@@ -421,14 +347,11 @@ private fun NativePlayerSection(
     isCasting: Boolean
 ) {
     Surface(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = if (fullscreen) 0.dp else 16.dp),
+        modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(0.dp),
         color = Color.Black,
         tonalElevation = 0.dp,
-        shadowElevation = 0.dp,
-        border = if (fullscreen) null else BorderStroke(1.dp, PBdrCard)
+        shadowElevation = 0.dp
     ) {
         Box(
             modifier = if (fullscreen) {

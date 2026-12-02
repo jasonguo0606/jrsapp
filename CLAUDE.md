@@ -39,10 +39,14 @@ app/src/main/java/com/jrsapp/
 └── ui/
     ├── screen/
     │   ├── MatchListScreen.kt    # 比赛列表页（Compose）
+    │   ├── MatchCards.kt         # 列表卡片：进行中大卡 / 即将开始紧凑卡
+    │   ├── MatchSchedule.kt      # 按开赛时间分组（进行中 = 开赛 4 小时内）
     │   ├── MatchListViewModel.kt # 状态管理 + NBA/CBA 过滤逻辑
-    │   └── PlayerScreen.kt       # WebView 播放页 + 线路切换
+    │   ├── PlayerScreen.kt       # 播放页 + 线路切换
+    │   └── PlayerSections.kt     # 播放页头部、比赛信息条、主线路/直播源选择
     └── theme/
-        └── Theme.kt              # 暗色主题配色（深蓝 + 橙色）
+        ├── JrsTokens.kt          # 方案 A「记分牌」配色与窄体字
+        └── Theme.kt              # Material3 暗色主题
 ```
 
 ---
@@ -107,6 +111,8 @@ streams  = ".lab_channel a[href*=steam]" // 过滤 href.startsWith("http")
 ---
 
 ## 联赛筛选
+
+网站数据没有比分和直播状态，列表只按开赛时间（北京时间）分组：开赛 4 小时内为「进行中」，未开赛为「即将开始」，超过 4 小时折叠在底部。
 
 `MatchListViewModel` 在内存中过滤，切换 Tab 不重新请求网络：
 
