@@ -18,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -133,7 +134,13 @@ internal fun CompactMatchRow(match: Match, subtitle: String, onClick: () -> Unit
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End
         ) {
-            TeamName(match.awayTeam, fontSize = 15, weight = FontWeight.Medium)
+            TeamName(
+                name = match.awayTeam,
+                fontSize = 15,
+                weight = FontWeight.Medium,
+                modifier = Modifier.weight(1f, fill = false),
+                textAlign = TextAlign.End
+            )
             Spacer(Modifier.width(10.dp))
             TeamLogo(match.awayTeam, match.awayLogoUrl, 32.dp)
         }
@@ -180,14 +187,22 @@ private fun TeamColumn(name: String, logoUrl: String, modifier: Modifier = Modif
 }
 
 @Composable
-private fun TeamName(name: String, fontSize: Int, weight: FontWeight) {
+private fun TeamName(
+    name: String,
+    fontSize: Int,
+    weight: FontWeight,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign? = null
+) {
     Text(
         text = name,
         color = JrsColors.TextPrimary,
         fontSize = fontSize.sp,
         fontWeight = weight,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        overflow = TextOverflow.Ellipsis,
+        textAlign = textAlign,
+        modifier = modifier
     )
 }
 

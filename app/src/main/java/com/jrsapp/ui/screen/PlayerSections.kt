@@ -22,6 +22,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -137,7 +138,11 @@ internal fun MatchInfoStrip(match: Match, nowMillis: Long) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.End
         ) {
-            StripTeamName(match.awayTeam)
+            StripTeamName(
+                name = match.awayTeam,
+                modifier = Modifier.weight(1f, fill = false),
+                textAlign = TextAlign.End
+            )
             Spacer(Modifier.width(10.dp))
             TeamLogo(match.awayTeam, match.awayLogoUrl, 36.dp)
         }
@@ -145,14 +150,20 @@ internal fun MatchInfoStrip(match: Match, nowMillis: Long) {
 }
 
 @Composable
-private fun StripTeamName(name: String) {
+private fun StripTeamName(
+    name: String,
+    modifier: Modifier = Modifier,
+    textAlign: TextAlign? = null
+) {
     Text(
         text = name,
         color = JrsColors.TextPrimary,
         fontSize = 15.sp,
         fontWeight = FontWeight.Bold,
         maxLines = 1,
-        overflow = TextOverflow.Ellipsis
+        overflow = TextOverflow.Ellipsis,
+        textAlign = textAlign,
+        modifier = modifier
     )
 }
 
