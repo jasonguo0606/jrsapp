@@ -1,5 +1,6 @@
 package com.jrsapp.data.repository
 
+import android.content.Context
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -72,5 +73,52 @@ class F1ScheduleRepositoryTest {
         val cached = repository.load(date, true)
         assertTrue(cached.cached)
         assertTrue(cached.sessions.isEmpty())
+    }
+
+    @Test
+    fun skipsMalformedSessionWithoutFailingEntireSeason() = runBlocking {
+        val repository = repository {
+            calendar("""
+                {"raceName":"Abu Dhabi Grand Prix","date":"2026-12-06","time":"13:00:00Z",
+                 "FirstPractice":{"time":"09:30:00Z"},
+                 "SecondPractice":{"date":"2026-12-04","time":"invalid-time"},
+                 "Qualifying":{"date":"2026-12-05","time":"14:00:00Z"}},
+                {"date":"2026-12-07","time":"13:00:00Z"}
+            """)
+        }
+        val schedule = repository.load(LocalDate.parse("2026-12-02"), true)
+        assertEquals(listOf("排位赛", "正赛"), schedule.sessions.map { it.phase })
+        assertFalse(schedule.cached)
+        assertFalse(schedule.incomplete)
+    }
+
+    @Test
+    fun fallsBackSafelyWhenCachedSeasonJsonIsCorrupted() = runBlocking {
+        val prefs = RuntimeEnvironment.getApplication()
+            .getSharedPreferences("f1_schedule", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("season_2026", "{corrupted-json")
+            .putLong("updated_2026", System.currentTimeMillis())
+            .putString("season_2027", "{corrupted-json")
+            .putLong("updated_2027", System.currentTimeMillis())
+            .commit()
+
+        val offlineRepo = repository { null }
+        val bundled = offlineRepo.load(LocalDate.parse("2026-12-02"), false)
+        assertTrue(bundled.cached)
+        assertFalse(bundled.incomplete)
+        assertEquals(5, bundled.sessions.size)
+
+        val unknownYear = offlineRepo.load(LocalDate.parse("2027-03-01"), false)
+        assertTrue(unknownYear.incomplete)
+        assertTrue(unknownYear.sessions.isEmpty())
+
+        val onlineRepo = repository {
+            calendar("""{"raceName":"Abu Dhabi Grand Prix","date":"2026-12-06","time":"13:00:00Z"}""")
+        }
+        val refreshed = onlineRepo.load(LocalDate.parse("2026-12-02"), false)
+        assertFalse(refreshed.cached)
+        assertFalse(refreshed.incomplete)
+        assertEquals(listOf("正赛"), refreshed.sessions.map { it.phase })
     }
 }

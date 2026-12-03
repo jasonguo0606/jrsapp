@@ -27,6 +27,7 @@ import com.jrsapp.data.repository.F1Schedule
 import com.jrsapp.data.repository.F1ScheduleRepository
 import com.jrsapp.ui.theme.JrsColors
 import com.jrsapp.ui.theme.JrsFonts
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,7 +47,12 @@ class F1ScheduleViewModel(application: Application) : AndroidViewModel(applicati
         if (requestedDay != day) result.value = null
         requestedDay = day
         loading = viewModelScope.launch {
-            result.value = repository.load(day, refresh)
+            result.value = try {
+                repository.load(day, refresh)
+            } catch (error: Exception) {
+                if (error is CancellationException) throw error
+                result.value?.copy(cached = true) ?: F1Schedule(emptyList(), cached = false, incomplete = true)
+            }
         }
     }
 }

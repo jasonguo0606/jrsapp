@@ -29,22 +29,23 @@ class F1ScheduleRepository(
         val sessions = (today.year..end.minusDays(1).year).flatMap { year ->
             val saved = preferences.getString("season_$year", null)
             val age = System.currentTimeMillis() - preferences.getLong("updated_$year", 0)
-            if (!refresh && saved != null && age in 0 until TimeUnit.HOURS.toMillis(6)) {
-                parseSeason(saved)
+            val freshCached = if (!refresh && saved != null && age in 0 until TimeUnit.HOURS.toMillis(6)) {
+                parseSeasonOrNull(saved)
+            } else null
+            if (freshCached != null) {
+                freshCached
             } else {
                 try {
                     fetchSeason(year)
                 } catch (error: Exception) {
                     if (error is kotlinx.coroutines.CancellationException) throw error
-                    val fallback = saved ?: if (year == 2026) {
-                        resources.openRawResource(R.raw.f1_2026).bufferedReader().use { it.readText() }
-                    } else null
+                    val fallback = saved?.let(::parseSeasonOrNull) ?: readBundledSeason(year)
                     if (fallback == null) {
                         incomplete = true
                         emptyList()
                     } else {
                         cached = true
-                        parseSeason(fallback)
+                        fallback
                     }
                 }
             }
@@ -67,6 +68,14 @@ class F1ScheduleRepository(
         }
     }
 
+    private fun readBundledSeason(year: Int): List<F1Session>? {
+        if (year != 2026) return null
+        return runCatching {
+            val json = resources.openRawResource(R.raw.f1_2026).bufferedReader().use { it.readText() }
+            parseSeason(json)
+        }.getOrNull()
+    }
+
     companion object {
         private val phases = mapOf(
             "FirstPractice" to "第一次练习赛", "SecondPractice" to "第二次练习赛",
@@ -85,16 +94,20 @@ class F1ScheduleRepository(
             "Saudi Arabian" to "沙特阿拉伯"
         )
 
+        private fun parseSeasonOrNull(json: String): List<F1Session>? =
+            runCatching { parseSeason(json) }.getOrNull()
+
         private fun parseSeason(json: String): List<F1Session> = buildList {
             val races = JSONObject(json).getJSONObject("MRData").getJSONObject("RaceTable").getJSONArray("Races")
             for (index in 0 until races.length()) {
-                val race = races.getJSONObject(index)
-                val name = race.getString("raceName")
+                val race = races.optJSONObject(index) ?: continue
+                val name = race.optString("raceName").takeIf { it.isNotBlank() } ?: continue
                 val grandPrix = venues[name.removeSuffix(" Grand Prix")]?.plus("大奖赛") ?: name
                 fun addSession(phase: String, data: JSONObject) {
+                    val date = data.optString("date")
                     val time = data.optString("time")
-                    if (time.isBlank()) return
-                    val start = Instant.parse("${data.getString("date")}T$time")
+                    if (date.isBlank() || time.isBlank()) return
+                    val start = runCatching { Instant.parse("${date}T$time") }.getOrNull() ?: return
                     add(F1Session(grandPrix, phase, start))
                 }
                 phases.forEach { (key, phase) -> race.optJSONObject(key)?.let { addSession(phase, it) } }
