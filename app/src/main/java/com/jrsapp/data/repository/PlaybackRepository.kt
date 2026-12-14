@@ -8,9 +8,13 @@ import com.jrsapp.data.parser.PlaybackPageParser
 import com.jrsapp.util.redactedUrl
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
@@ -26,6 +30,7 @@ class PlaybackRepository(
                 val html = fetchHtml(url = pageUrl, referer = pageUrl)
                 PlaybackPageParser.extractPlaybackPage(html, pageUrl)
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e(TAG, "加载播放页失败: ${redactedUrl(pageUrl)} (${it.javaClass.simpleName})")
             }
         }
@@ -46,11 +51,12 @@ class PlaybackRepository(
                     visited = mutableSetOf()
                 ).distinctBy { it.url }
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e(TAG, "解析播放源失败: ${redactedUrl(pageUrl)} (${it.javaClass.simpleName})")
             }
         }
 
-    private fun resolveRecursively(
+    private suspend fun resolveRecursively(
         pageUrl: String,
         referer: String,
         depth: Int,
@@ -99,24 +105,31 @@ class PlaybackRepository(
         return emptyList()
     }
 
-    private fun fetchHtml(url: String, referer: String): String {
+    private suspend fun fetchHtml(url: String, referer: String): String {
         val request = Request.Builder()
             .url(url)
             .header("Referer", referer)
             .build()
 
         Log.d(TAG, "fetchHtml request url=${redactedUrl(url)}")
-        return client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) {
-                throw IOException("播放页 HTTP ${response.code} (${response.request.url.host})")
-            }
-            response.body?.string().orEmpty()
-                .also {
-                    Log.d(
-                        TAG,
-                        "fetchHtml response url=${redactedUrl(url)} code=${response.code} bodyLen=${it.length}"
-                    )
+        return suspendCancellableCoroutine { continuation ->
+            val call = client.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, e: IOException) {
+                    continuation.resumeWith(Result.failure(e))
                 }
+                override fun onResponse(call: Call, response: Response) {
+                    continuation.resumeWith(runCatching {
+                        response.use {
+                            if (!it.isSuccessful) {
+                                throw IOException("播放页 HTTP ${it.code} (${it.request.url.host})")
+                            }
+                            it.body?.string().orEmpty()
+                        }
+                    })
+                }
+            })
         }
     }
 

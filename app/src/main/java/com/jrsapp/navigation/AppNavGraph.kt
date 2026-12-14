@@ -26,7 +26,7 @@ fun AppNavGraph() {
             )
         }
     } else {
-        PlayerScreen(event, onBack = {
+        PlayerScreen(event, onMatchChanged = { selectedMatch = it }, onBack = {
             selectedMatch = null
             channel = null
         })

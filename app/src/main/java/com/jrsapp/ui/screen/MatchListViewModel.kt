@@ -51,7 +51,8 @@ class MatchListViewModel(
     val currentDomain = _currentDomain.asStateFlow()
 
     // 缓存全部比赛，切换 tab 时不重新请求
-    private var allMatches: List<Match> = emptyList()
+    private val allMatches = MutableStateFlow<List<Match>>(emptyList())
+    val basketballMatches = allMatches.asStateFlow()
     private var lastRefreshElapsedMillis = 0L
     private var lastSuccessDomain: String? = null
     private var loadGeneration = 0
@@ -82,7 +83,7 @@ class MatchListViewModel(
                 .onSuccess { fetched ->
                     if (generation != loadGeneration) return@onSuccess
                     _currentDomain.value = fetched.domain
-                    allMatches = fetched.matches.filter { MatchParser.isBasketball(it.league) }
+                    allMatches.value = fetched.matches.filter { MatchParser.isBasketball(it.league) }
                     lastRefreshElapsedMillis = SystemClock.elapsedRealtime()
                     lastSuccessDomain = fetched.domain
                     _uiState.value = MatchListUiState.Success(
@@ -131,9 +132,9 @@ class MatchListViewModel(
 
     private fun applyFilter() {
         val filtered = when (filter.value) {
-            LeagueFilter.NBA -> allMatches.filter { MatchParser.isNba(it.league) }
-            LeagueFilter.CBA -> allMatches.filter { MatchParser.isCba(it.league) }
-            LeagueFilter.ALL, LeagueFilter.F1 -> allMatches
+            LeagueFilter.NBA -> allMatches.value.filter { MatchParser.isNba(it.league) }
+            LeagueFilter.CBA -> allMatches.value.filter { MatchParser.isCba(it.league) }
+            LeagueFilter.ALL, LeagueFilter.F1 -> allMatches.value
         }
         _uiState.value = when (val current = _uiState.value) {
             is MatchListUiState.Success -> current.copy(matches = filtered)
