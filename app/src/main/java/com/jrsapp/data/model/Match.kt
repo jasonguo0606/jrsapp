@@ -11,7 +11,9 @@ data class Match(
     val score: String,
     val isLive: Boolean,
     val streamUrls: List<StreamLink>
-)
+) {
+    val title get() = "$homeTeam vs $awayTeam"
+}
 
 data class StreamLink(
     val label: String,

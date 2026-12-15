@@ -18,8 +18,8 @@ android {
         applicationId = "com.jrsapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "1.5.0"
+        versionCode = 7
+        versionName = "1.5.1"
         buildConfigField("String", "GITEE_REPO", "\"$giteeRepo\"")
     }
 
@@ -30,7 +30,7 @@ android {
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-beta.3"
+            versionNameSuffix = "-beta.1"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }

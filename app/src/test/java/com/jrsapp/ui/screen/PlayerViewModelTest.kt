@@ -2,7 +2,6 @@ package com.jrsapp.ui.screen
 
 import android.os.Looper
 import com.jrsapp.data.model.Match
-import com.jrsapp.data.model.PlaybackEvent
 import com.jrsapp.data.model.StreamLink
 import com.jrsapp.data.repository.DlnaRepository
 import com.jrsapp.data.repository.PlaybackRepository
@@ -51,8 +50,8 @@ class PlayerViewModelTest {
 
     private fun player(vararg ids: String, active: Boolean = true): PlayerViewModel {
         val lines = ids.mapIndexed { index, id -> match(id).streamUrls.first().copy(label = "线路 ${index + 1}") }
-        val event = PlaybackEvent.Basketball(match(ids.first()).copy(streamUrls = lines))
-        return PlayerViewModel(event, PlaybackRepository(client),
+        val initial = match(ids.first()).copy(streamUrls = lines)
+        return PlayerViewModel(initial, PlaybackRepository(client),
             DlnaRepository(RuntimeEnvironment.getApplication()), initiallyActive = active)
     }
 

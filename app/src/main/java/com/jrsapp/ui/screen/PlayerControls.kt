@@ -131,10 +131,8 @@ internal fun PlayerControls(
                     } else if (state.casting) Text("投屏中", color = JrsColors.Accent, modifier = Modifier.padding(start = 12.dp))
                     Spacer(Modifier.weight(1f))
                     if (full) {
-                        if (state.target.match != null) {
-                            if (!state.casting && !state.castingInProgress) ControlText("换台") { panel = PlayerPanel.Matches }
-                            ControlText("线路") { panel = PlayerPanel.Lines }
-                        }
+                        if (!state.casting && !state.castingInProgress) ControlText("换台") { panel = PlayerPanel.Matches }
+                        ControlText("线路") { panel = PlayerPanel.Lines }
                         ControlText("画面") { panel = PlayerPanel.Picture }
                     }
                     IconButton(onClick = onFullscreen) {

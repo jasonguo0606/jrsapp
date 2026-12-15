@@ -47,7 +47,7 @@ internal fun PlayerHeader(
     subtitle: String,
     isCasting: Boolean,
     onBack: () -> Unit,
-    onCast: (() -> Unit)?
+    onCast: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -77,7 +77,7 @@ internal fun PlayerHeader(
                 letterSpacing = 1.sp
             )
         }
-        if (onCast == null) Spacer(Modifier.size(44.dp)) else CircleIconButton(onClick = onCast) {
+        CircleIconButton(onClick = onCast) {
             Icon(
                 Icons.Default.Cast,
                 contentDescription = if (isCasting) "投屏中" else "投屏",

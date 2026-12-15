@@ -63,13 +63,13 @@ internal class PlaybackRecovery(private val now: () -> Long = SystemClock::elaps
     }
 
     fun next(selection: PlaybackSelection): PlaybackSelection? = with(selection) {
-        if (!automatic || match == null) return null
+        if (!automatic) return null
         page?.let { failedPages.add(it.url) }
         if (sub >= 0) {
             subLines.nextUntried(sub)?.let { return copy(sub = it, recovered = false) }
         }
-        event.lines.getOrNull(line)?.let { failedPages.add(it.url) }
-        event.lines.nextUntried(line)?.let { PlaybackSelection(event, line = it) }
+        match.streamUrls.getOrNull(line)?.let { failedPages.add(it.url) }
+        match.streamUrls.nextUntried(line)?.let { PlaybackSelection(match, line = it) }
     }
 
     private fun List<StreamLink>.nextUntried(current: Int): Int? =

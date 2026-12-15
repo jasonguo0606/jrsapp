@@ -1,6 +1,7 @@
 package com.jrsapp.ui.screen
 
-import com.jrsapp.data.model.PlaybackEvent
+import com.jrsapp.data.model.Match
+import com.jrsapp.data.model.StreamLink
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -48,8 +49,18 @@ class PlaybackRecoveryTest {
         assertFalse(plan.allowAttempt())
     }
 
-    @Test fun singleChannelNeverFallsThroughToAnotherEvent() {
+    @Test fun automaticRecoveryStaysWithinTheMatchAndStopsWhenLinesRunOut() {
+        val lines = listOf(
+            StreamLink("主线路", "https://example.com/one"),
+            StreamLink("备用线路", "https://example.com/two")
+        )
+        val match = Match("1", "NBA", "10:00", "A", "", "B", "", "", true, lines)
         val plan = PlaybackRecovery { 0L }
-        assertNull(plan.next(PlaybackSelection(PlaybackEvent.Videoland(null))))
+        val first = PlaybackSelection(match)
+        assertNull(plan.next(first.copy(automatic = false)))
+        val next = requireNotNull(plan.next(first))
+        assertEquals(match, next.match)
+        assertEquals(lines.last(), next.page)
+        assertNull(plan.next(next))
     }
 }

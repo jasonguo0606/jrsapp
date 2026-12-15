@@ -18,8 +18,7 @@ import kotlinx.coroutines.launch
 enum class LeagueFilter(val label: String) {
     ALL("全部篮球"),
     NBA("NBA"),
-    CBA("CBA"),
-    F1("F1")
+    CBA("CBA")
 }
 
 sealed class MatchListUiState {
@@ -135,7 +134,7 @@ class MatchListViewModel(
         val filtered = when (filter.value) {
             LeagueFilter.NBA -> allMatches.value.filter { MatchParser.isNba(it.league) }
             LeagueFilter.CBA -> allMatches.value.filter { MatchParser.isCba(it.league) }
-            LeagueFilter.ALL, LeagueFilter.F1 -> allMatches.value
+            LeagueFilter.ALL -> allMatches.value
         }
         _uiState.value = when (val current = _uiState.value) {
             is MatchListUiState.Success -> current.copy(matches = filtered)

@@ -31,7 +31,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.jrsapp.data.model.F1Session
 import com.jrsapp.data.model.Match
 import com.jrsapp.ui.theme.JrsColors
 import com.jrsapp.ui.theme.JrsFonts
@@ -47,8 +46,6 @@ private const val CLOCK_TICK_MILLIS = 30_000L
 @Composable
 fun MatchListScreen(
     onMatchClick: (Match) -> Unit,
-    onChannelClick: (F1Session?) -> Unit,
-    f1ViewModel: F1ScheduleViewModel = viewModel(),
     viewModel: MatchListViewModel = viewModel()
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -56,14 +53,7 @@ fun MatchListScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var nowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
 
-    val day = Instant.ofEpochMilli(nowMillis).atZone(F1Session.BEIJING).toLocalDate()
-    val f1Schedule by f1ViewModel.schedule.collectAsStateWithLifecycle()
-    LaunchedEffect(filter, day) {
-        if (filter == LeagueFilter.F1) f1ViewModel.load(day)
-    }
-
-    LaunchedEffect(lifecycleOwner, filter) {
-        if (filter == LeagueFilter.F1) return@LaunchedEffect
+    LaunchedEffect(lifecycleOwner) {
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
                 viewModel.refreshIfStale()
@@ -82,11 +72,10 @@ fun MatchListScreen(
     }
 
     // Only user-initiated refreshes should cover the list with an indicator.
-    val isF1 = filter == LeagueFilter.F1
-    var refreshTask by remember(isF1) { mutableStateOf<Job?>(null) }
+    var refreshTask by remember { mutableStateOf<Job?>(null) }
     val refresh: () -> Unit = {
         if (refreshTask == null) {
-            refreshTask = if (isF1) f1ViewModel.load(day, refresh = true) else viewModel.loadMatches()
+            refreshTask = viewModel.loadMatches()
         }
     }
     LaunchedEffect(refreshTask) {
@@ -111,9 +100,7 @@ fun MatchListScreen(
                 onRefresh = refresh,
                 modifier = Modifier.fillMaxSize()
             ) {
-                if (filter == LeagueFilter.F1) {
-                    F1ScheduleContent(f1Schedule, onChannelClick)
-                } else when (val state = uiState) {
+                when (val state = uiState) {
                     is MatchListUiState.Loading -> CircularProgressIndicator(
                         modifier = Modifier.align(Alignment.Center),
                         color = JrsColors.Accent

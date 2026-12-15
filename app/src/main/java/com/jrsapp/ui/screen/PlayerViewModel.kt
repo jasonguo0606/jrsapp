@@ -5,7 +5,6 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.jrsapp.data.model.DlnaDevice
 import com.jrsapp.data.model.Match
-import com.jrsapp.data.model.PlaybackEvent
 import com.jrsapp.data.model.StreamLink
 import com.jrsapp.data.model.VideoSource
 import com.jrsapp.data.parser.PlaybackPageParser
@@ -24,7 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.net.URI
 
 internal data class PlaybackSelection(
-    val event: PlaybackEvent,
+    val match: Match,
     val line: Int = 0,
     val subLines: List<StreamLink> = emptyList(),
     val sub: Int = -1,
@@ -34,8 +33,7 @@ internal data class PlaybackSelection(
     val recovered: Boolean = false
 ) {
     val source get() = sources.firstOrNull()
-    val match get() = (event as? PlaybackEvent.Basketball)?.match
-    val page get() = subLines.getOrNull(sub) ?: event.lines.getOrNull(line)
+    val page get() = subLines.getOrNull(sub) ?: match.streamUrls.getOrNull(line)
     fun resolving() = copy(sources = emptyList(), attempt = 0)
 }
 
@@ -65,12 +63,12 @@ internal data class PlayerUiState(
 }
 
 internal class PlayerViewModel(
-    event: PlaybackEvent,
+    match: Match,
     private val playbackRepository: PlaybackRepository = PlaybackRepository(),
     private val dlnaRepository: DlnaRepository,
     initiallyActive: Boolean = true
 ) : ViewModel() {
-    private val _uiState = MutableStateFlow(PlayerUiState(PlaybackSelection(event)))
+    private val _uiState = MutableStateFlow(PlayerUiState(PlaybackSelection(match)))
     val uiState = _uiState.asStateFlow()
     private val state get() = _uiState.value
     private var request: Job? = null
@@ -102,24 +100,24 @@ internal class PlayerViewModel(
     }
 
     fun switchMatch(match: Match) {
-        if (state.casting || state.castingInProgress || state.target.match == null) return
-        if (match.id == state.target.match?.id && state.errorMessage == null) return
+        if (state.casting || state.castingInProgress) return
+        if (match.id == state.target.match.id && state.errorMessage == null) return
         val current = state.confirmed
         if (current?.match?.id == match.id) {
             cancelSwitch()
             return
         }
-        start(PlaybackSelection(PlaybackEvent.Basketball(match)))
+        start(PlaybackSelection(match))
     }
 
     fun selectLine(index: Int) {
         val selection = state.target
-        if (index !in selection.event.lines.indices || state.castingInProgress) return
+        if (index !in selection.match.streamUrls.indices || state.castingInProgress) return
         if (index == selection.line && state.errorMessage == null) {
             if (selection.source != null) setAutomatic(false)
             return
         }
-        start(PlaybackSelection(selection.event, line = index, automatic = false))
+        start(PlaybackSelection(selection.match, line = index, automatic = false))
     }
 
     fun selectSubLine(index: Int) {
@@ -172,7 +170,7 @@ internal class PlayerViewModel(
             while (true) {
                 currentCoroutineContext().ensureActive()
                 try {
-                    if (next.match != null && next.sub < 0) {
+                    if (next.sub < 0) {
                         val url = next.page?.url ?: error("未找到对应直播线路")
                         val page = withTimeoutOrNull(8_000) {
                             playbackRepository.loadPlaybackPage(url).getOrThrow()
@@ -212,11 +210,11 @@ internal class PlayerViewModel(
     private fun pending(selection: PlaybackSelection, recovering: Boolean): PlaybackSelection {
         val next = selection.resolving().copy(attempt = ++sequence)
         _uiState.update {
-            it.copy(target = next, webRequest = null, loadingPlaybackPage = next.match != null && next.sub < 0,
+            it.copy(target = next, webRequest = null, loadingPlaybackPage = next.sub < 0,
                 waitingForNetwork = !online && !it.casting, errorMessage = null, notice = null,
                 recoveryMessage = when {
                     !recovering -> null
-                    next.recovered || next.match == null -> "正在重新连接…"
+                    next.recovered -> "正在重新连接…"
                     else -> "正在尝试${next.page?.label.orEmpty()}…"
                 })
         }
@@ -258,11 +256,11 @@ internal class PlayerViewModel(
         val selection = state.target
         if (attempt != selection.attempt || selection.source == null || state.confirmed?.attempt == attempt) return
         _uiState.update { old ->
-            val previous = old.confirmed?.match?.takeIf { it.id != selection.match?.id }
+            val previous = old.confirmed?.match?.takeIf { it.id != selection.match.id }
             old.copy(confirmed = selection, previousMatch = previous ?: old.previousMatch,
                 recoveryMessage = null,
                 failedUrls = old.failedUrls - selection.page?.url.orEmpty(),
-                notice = if (previous != null) selection.event.title else old.notice)
+                notice = if (previous != null) selection.match.title else old.notice)
         }
     }
 
@@ -325,11 +323,7 @@ internal class PlayerViewModel(
             it.copy(target = old ?: it.target.resolving(), webRequest = null, loadingPlaybackPage = false,
                 recoveryMessage = null, waitingForNetwork = false,
                 notice = if (old != null) "切换失败，已返回原线路" else null,
-                errorMessage = when {
-                    old != null -> null
-                    it.target.event is PlaybackEvent.Videoland -> "纬来体育暂时无法播放，请重试"
-                    else -> message
-                })
+                errorMessage = if (old == null) message else null)
         }
     }
 
@@ -359,7 +353,7 @@ internal class PlayerViewModel(
         val source = target.source ?: return
         _uiState.update { it.copy(castingInProgress = true, castMessage = null) }
         viewModelScope.launch {
-            val result = dlnaRepository.startCasting(device, source, target.event.title)
+            val result = dlnaRepository.startCasting(device, source, target.match.title)
             _uiState.update {
                 if (result.isSuccess) it.copy(selectedDlnaDevice = device, castingInProgress = false,
                     castMessage = "正在投屏到 ${device.friendlyName}")
@@ -388,10 +382,10 @@ internal class PlayerViewModel(
 }
 
 internal class PlayerViewModelFactory(
-    private val event: PlaybackEvent,
+    private val match: Match,
     private val dlnaRepository: DlnaRepository
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        PlayerViewModel(event, dlnaRepository = dlnaRepository, initiallyActive = false) as T
+        PlayerViewModel(match, dlnaRepository = dlnaRepository, initiallyActive = false) as T
 }

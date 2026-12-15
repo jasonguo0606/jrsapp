@@ -74,7 +74,7 @@ private fun MatchPicker(state: PlayerUiState, vm: PlayerViewModel, onDismiss: ()
     val list: MatchListViewModel = viewModel()
     val matches by list.basketballMatches.collectAsStateWithLifecycle()
     val status by list.uiState.collectAsStateWithLifecycle()
-    val current = state.confirmed?.match ?: state.target.match ?: return
+    val current = state.confirmed?.match ?: state.target.match
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(list) {
         while (true) {
@@ -90,11 +90,11 @@ private fun MatchPicker(state: PlayerUiState, vm: PlayerViewModel, onDismiss: ()
         items(channels, key = { it.id }) { match ->
             val label = when (match.id) {
                 current.id -> "当前"
-                state.target.match?.id -> "切换中"
+                state.target.match.id -> "切换中"
                 state.previousMatch?.id -> "上一场"
                 else -> ""
             }
-            Choice("${match.homeTeam} vs ${match.awayTeam}", current.id == match.id, label,
+            Choice(match.title, current.id == match.id, label,
                 "${match.league}  ·  ${clockText(match.time)}") {
                 vm.switchMatch(match)
                 onDismiss()
@@ -122,11 +122,11 @@ private fun LazyListScope.linePicker(state: PlayerUiState, vm: PlayerViewModel, 
         GroupLabel("主线路")
     }
     item {
-        target.event.lines.withIndex().chunked(3).forEach { row ->
+        target.match.streamUrls.withIndex().chunked(3).forEach { row ->
             Row(Modifier.fillMaxWidth().padding(vertical = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 row.forEach { (index, link) ->
-                    val playing = current?.event?.id == target.event.id && current.line == index
+                    val playing = current?.match?.id == target.match.id && current.line == index
                     val selectedLine = index == target.line
                     val tag = when {
                         playing -> "当前"

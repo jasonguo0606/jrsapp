@@ -32,24 +32,23 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.jrsapp.data.model.Match
-import com.jrsapp.data.model.PlaybackEvent
 import com.jrsapp.data.repository.DlnaRepository
 import com.jrsapp.ui.theme.JrsColors
 import kotlinx.coroutines.delay
 
 @Composable
-fun PlayerScreen(event: PlaybackEvent, onMatchChanged: (Match) -> Unit, onBack: () -> Unit) {
+fun PlayerScreen(match: Match, onMatchChanged: (Match) -> Unit, onBack: () -> Unit) {
     val context = LocalContext.current
     // AppNavGraph swaps screens without a NavController. Scope all requests to this visit.
     val owner = remember {
         object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }
     }
     DisposableEffect(owner) { onDispose { owner.viewModelStore.clear() } }
-    val factory = remember(owner) { PlayerViewModelFactory(event, DlnaRepository(context)) }
+    val factory = remember(owner) { PlayerViewModelFactory(match, DlnaRepository(context)) }
     val vm: PlayerViewModel = viewModel(viewModelStoreOwner = owner, factory = factory)
     val state by vm.uiState.collectAsStateWithLifecycle()
     val target = state.target
-    val current = target.event
+    val current = target.match
     var full by rememberSaveable { mutableStateOf(false) }
     var showCast by remember { mutableStateOf(false) }
     var paused by rememberSaveable { mutableStateOf(false) }
@@ -101,17 +100,13 @@ fun PlayerScreen(event: PlaybackEvent, onMatchChanged: (Match) -> Unit, onBack: 
         if (!full) {
             PlayerHeader(
                 title = current.title,
-                subtitle = when (current) {
-                    is PlaybackEvent.Basketball -> listOf(current.match.league, headerTime(current.match.time))
-                        .filter { it.isNotBlank() }.joinToString(" · ")
-                    is PlaybackEvent.Videoland -> current.session?.let { "${it.format("M月d日 E HH:mm")} · 北京时间" }
-                        ?: "频道直播"
-                },
+                subtitle = listOf(current.league, headerTime(current.time))
+                    .filter { it.isNotBlank() }.joinToString(" · "),
                 isCasting = state.casting, onBack = onBack,
-                onCast = if (target.match != null) ({
+                onCast = {
                     showCast = true
                     vm.discoverDevices()
-                }) else null
+                }
             )
             if (state.casting || state.castMessage != null || state.castingInProgress) {
                 CastStatusCard(
@@ -140,7 +135,7 @@ fun PlayerScreen(event: PlaybackEvent, onMatchChanged: (Match) -> Unit, onBack: 
                         Button(onClick = vm::retry, colors = ButtonDefaults.buttonColors(containerColor = JrsColors.Accent)) {
                             Text("重试", color = JrsColors.OnAccent)
                         }
-                        if (!target.automatic && target.match != null) {
+                        if (!target.automatic) {
                             OutlinedButton(onClick = vm::selectAuto) { Text("自动选线", color = Color.White) }
                         }
                     }
@@ -151,7 +146,7 @@ fun PlayerScreen(event: PlaybackEvent, onMatchChanged: (Match) -> Unit, onBack: 
                 detached -> "耳机已断开，播放已暂停"
                 state.waitingForNetwork && !paused -> "网络已断开，等待恢复…"
                 state.recoveryMessage != null && !paused -> state.recoveryMessage
-                state.switching -> if (target.match?.id != state.confirmed?.match?.id) "正在切换比赛…" else "正在切换线路…"
+                state.switching -> if (target.match.id != state.confirmed?.match?.id) "正在切换比赛…" else "正在切换线路…"
                 state.notice != null -> state.notice
                 full && state.castMessage != null -> state.castMessage
                 else -> null
@@ -168,10 +163,7 @@ fun PlayerScreen(event: PlaybackEvent, onMatchChanged: (Match) -> Unit, onBack: 
                 onMode = { mode = it; prefs.edit().putString("picture", it.name).apply() }
             )
         }
-        if (!full) when (current) {
-            is PlaybackEvent.Basketball -> BasketballDetails(current.match, state, vm)
-            is PlaybackEvent.Videoland -> F1ChannelInfo(current.session)
-        }
+        if (!full) BasketballDetails(current, state, vm)
     }
 }
 
