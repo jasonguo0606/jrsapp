@@ -9,6 +9,7 @@ import com.jrsapp.data.model.Match
 import com.jrsapp.data.parser.MatchParser
 import com.jrsapp.data.repository.MatchFetchResult
 import com.jrsapp.data.repository.MatchRepository
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,9 +63,9 @@ class MatchListViewModel(
         loadMatches()
     }
 
-    fun loadMatches(allowFallback: Boolean = true) {
+    fun loadMatches(allowFallback: Boolean = true): Job? {
         val domain = _currentDomain.value
-        if (loadingDomain == domain) return
+        if (loadingDomain == domain) return null
         val generation = ++loadGeneration
         loadingDomain = domain
         _uiState.value = when (val current = _uiState.value) {
@@ -73,7 +74,7 @@ class MatchListViewModel(
             } else MatchListUiState.Loading
             else -> MatchListUiState.Loading
         }
-        viewModelScope.launch {
+        return viewModelScope.launch {
             val result = if (allowFallback) {
                 repository.fetchAllMatchesWithFallback(domain)
             } else {

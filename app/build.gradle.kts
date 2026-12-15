@@ -4,6 +4,12 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// A public Gitee release repository can host updates independently of the source repository.
+val giteeRepo = providers.gradleProperty("jrsGiteeRepo").orNull?.trim().orEmpty()
+require(giteeRepo.isEmpty() || giteeRepo.matches(Regex("[a-zA-Z0-9_-]+/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*"))) {
+    "jrsGiteeRepo must be owner/repository"
+}
+
 android {
     namespace = "com.jrsapp"
     compileSdk = 35
@@ -12,8 +18,9 @@ android {
         applicationId = "com.jrsapp"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.4.0"
+        versionCode = 6
+        versionName = "1.5.0"
+        buildConfigField("String", "GITEE_REPO", "\"$giteeRepo\"")
     }
 
     buildTypes {
@@ -23,7 +30,7 @@ android {
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-beta.2"
+            versionNameSuffix = "-beta.3"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }
@@ -40,6 +47,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     testOptions {

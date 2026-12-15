@@ -41,8 +41,8 @@ class F1ScheduleViewModel(application: Application) : AndroidViewModel(applicati
     private var requestedDay: LocalDate? = null
     private var loading: Job? = null
 
-    fun load(day: LocalDate, refresh: Boolean = false) {
-        if (requestedDay == day && (loading?.isActive == true || !refresh)) return
+    fun load(day: LocalDate, refresh: Boolean = false): Job? {
+        if (requestedDay == day && (loading?.isActive == true || !refresh)) return null
         loading?.cancel()
         if (requestedDay != day) result.value = null
         requestedDay = day
@@ -54,12 +54,14 @@ class F1ScheduleViewModel(application: Application) : AndroidViewModel(applicati
                 result.value?.copy(cached = true) ?: F1Schedule(emptyList(), cached = false, incomplete = true)
             }
         }
+        return loading
     }
 }
 
 @Composable
 internal fun F1ScheduleContent(schedule: F1Schedule?, onOpen: (F1Session?) -> Unit) {
     LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -75,7 +77,7 @@ internal fun F1ScheduleContent(schedule: F1Schedule?, onOpen: (F1Session?) -> Un
             if (schedule.incomplete || schedule.cached) {
                 item {
                     Text(
-                        if (schedule.incomplete) "部分赛历未能加载，可点右上角刷新" else "赛历更新失败，已显示已保存的赛程",
+                        if (schedule.incomplete) "部分赛历未能加载，可下拉刷新" else "赛历更新失败，已显示已保存的赛程",
                         fontSize = 13.sp, color = JrsColors.Accent
                     )
                 }

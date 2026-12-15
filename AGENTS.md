@@ -6,6 +6,27 @@
 
 ---
 
+## 真机调试与正式版安装
+
+- 调试期间，每次真机测试都在用户手机上安装或更新独立的「JRS 体验版」（`preview`，`com.jrsapp.preview`）。安装前核对 APK 包名，确保与正式版共存。
+- 当前默认 `debug` 包与正式版共用包名 `com.jrsapp`，禁止将其安装到用户手机上。不得为调试卸载、覆盖正式版或清除其数据。
+- 只有用户亲自测试并明确确认当前版本通过后，才在手机上安装或更新使用正式签名的「JRS直播」（`release`，`com.jrsapp`）。构建成功、自动化测试或模拟器验证通过均不能代替用户确认。
+
+## 正式发布与双平台同步
+
+每次开发完成，先交付独立体验版供用户测试。用户明确确认该版本通过并进入正式发布后，按以下流程同步 **GitHub 源码** 和 **Gitee 正式发行版**。两端均核验通过后才算发布完成。
+
+1. 核对本次改动、远端主分支和已发布版本。使用递增的三段式 `versionName` 和递增的 `versionCode`，确认 `jrsGiteeRepo=jasonguo0606/jrsapp-release`。运行单元测试，检查构建结果。
+2. 只提交本次相关源码、测试和文档。从确定的提交构建正式 APK，沿用原正式密钥签名。核对包名 `com.jrsapp`、版本、签名证书、对齐和包内源码提交号。禁止提交或上传密钥、密码、令牌和本机配置。
+3. **GitHub** 将该提交推送到 [jasonguo0606/jrsapp](https://github.com/jasonguo0606/jrsapp) 的 `main`，为正式提交建立对应的版本标签（如 `1.5.0`）。核对远端提交和标签与构建来源一致。
+4. **Gitee** 在 [jrsapp-release 发行版](https://gitee.com/jasonguo0606/jrsapp-release/releases) 为每个版本新建一个同名的稳定发行版。只上传已签名的 `jrskan-版本号.apk`，填写用户可读的更新说明，末尾留一空行并粘贴 `python3 scripts/prepare_gitee_release.py jrskan-版本号.apk` 生成的完整 `JRS-APK` 校验行。保留历史版本，不覆盖旧包，不上传源码或体验包。
+5. 不带登录凭据、直连检查 Gitee 的 `releases/latest`。核对标签、附件名、下载地址及校验行，按 App 的下载地址回下载，比较文件大小和 SHA-256，确认与本地签名包完全一致。按 [在线更新说明](docs/online-updates.md) 验证可用的升级路径。
+6. 用户要求安装时，用同一正式 APK 覆盖更新手机上的正式版，保留数据和独立体验版。需要用户亲自测试在线升级时，保留手机旧版供 App 内升级。分别报告 GitHub 提交、Gitee 发行版、回下载校验和真机状态。
+
+如某一步失败，说明已完成项和阻塞点，恢复后从未完成的步骤继续。重试前核对已有标签、发行版和附件，避免重复发布或覆盖已发布版本。
+
+---
+
 ## 技术栈
 
 | 层级 | 技术 |
@@ -186,4 +207,5 @@ CBA      →  contains("CBA", ignoreCase)
 
 ## 仓库
 
-https://github.com/jasonguo0606/jrsapp
+- [GitHub 源码](https://github.com/jasonguo0606/jrsapp)
+- [Gitee 正式版下载及更新](https://gitee.com/jasonguo0606/jrsapp-release/releases)

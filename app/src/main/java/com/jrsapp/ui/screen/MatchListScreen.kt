@@ -3,7 +3,6 @@ package com.jrsapp.ui.screen
 import android.text.format.DateFormat
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -14,8 +13,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.*
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -36,6 +35,7 @@ import com.jrsapp.data.model.F1Session
 import com.jrsapp.data.model.Match
 import com.jrsapp.ui.theme.JrsColors
 import com.jrsapp.ui.theme.JrsFonts
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.format.TextStyle
@@ -43,6 +43,7 @@ import java.util.Locale
 
 private const val CLOCK_TICK_MILLIS = 30_000L
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun MatchListScreen(
     onMatchClick: (Match) -> Unit,
@@ -80,10 +81,22 @@ fun MatchListScreen(
         }
     }
 
+    // Only user-initiated refreshes should cover the list with an indicator.
+    val isF1 = filter == LeagueFilter.F1
+    var refreshTask by remember(isF1) { mutableStateOf<Job?>(null) }
+    val refresh: () -> Unit = {
+        if (refreshTask == null) {
+            refreshTask = if (isF1) f1ViewModel.load(day, refresh = true) else viewModel.loadMatches()
+        }
+    }
+    LaunchedEffect(refreshTask) {
+        refreshTask?.join()
+        refreshTask = null
+    }
+    val messages = remember { SnackbarHostState() }
     Scaffold(
-        topBar = { ListHeader(onRefresh = {
-            if (filter == LeagueFilter.F1) f1ViewModel.load(day, refresh = true) else viewModel.loadMatches()
-        }) },
+        topBar = { ListHeader(onRefresh = refresh, messages = messages) },
+        snackbarHost = { UpdateMessageHost(messages) },
         containerColor = JrsColors.Background
     ) { padding ->
         Column(
@@ -93,7 +106,11 @@ fun MatchListScreen(
         ) {
             LeagueSegmentedControl(selected = filter, onSelect = { viewModel.setFilter(it) })
 
-            Box(modifier = Modifier.fillMaxSize()) {
+            PullToRefreshBox(
+                isRefreshing = refreshTask != null,
+                onRefresh = refresh,
+                modifier = Modifier.fillMaxSize()
+            ) {
                 if (filter == LeagueFilter.F1) {
                     F1ScheduleContent(f1Schedule, onChannelClick)
                 } else when (val state = uiState) {
@@ -124,17 +141,21 @@ fun MatchListScreen(
 }
 
 @Composable
-private fun ListHeader(onRefresh: () -> Unit) {
+private fun ListHeader(onRefresh: () -> Unit, messages: SnackbarHostState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .background(JrsColors.Background)
             .statusBarsPadding()
-            .padding(start = 20.dp, end = 16.dp, top = 12.dp, bottom = 8.dp),
+            .padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             Text(
                 text = "JRS",
                 color = JrsColors.Accent,
@@ -151,15 +172,7 @@ private fun ListHeader(onRefresh: () -> Unit) {
                 modifier = Modifier.padding(bottom = 5.dp)
             )
         }
-        IconButton(
-            onClick = onRefresh,
-            modifier = Modifier
-                .size(44.dp)
-                .border(1.dp, JrsColors.Outline, CircleShape)
-                .background(JrsColors.Card, CircleShape)
-        ) {
-            Icon(Icons.Default.Refresh, contentDescription = "刷新", tint = JrsColors.TextSecondary)
-        }
+        HomeActionsMenu(onRefresh, messages)
     }
 }
 
@@ -219,16 +232,19 @@ private fun MatchListContent(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp)
             )
         }
-        if (state.matches.isEmpty()) {
-            Box(modifier = Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                Text("暂无 ${filter.label} 比赛", color = JrsColors.TextSecondary, fontSize = 14.sp)
-            }
-            return@Column
-        }
         LazyColumn(
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (state.matches.isEmpty()) {
+                item {
+                    Box(Modifier.fillParentMaxSize(), contentAlignment = Alignment.Center) {
+                        Text("暂无 ${filter.label} 比赛", color = JrsColors.TextSecondary, fontSize = 14.sp)
+                    }
+                }
+                return@LazyColumn
+            }
             ongoingSection(sections.ongoing, onMatchClick)
             upcomingSection(sections.upcoming, nowMillis, onMatchClick)
             earlierSection(
