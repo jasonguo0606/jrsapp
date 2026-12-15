@@ -98,4 +98,15 @@ class PlaybackPageParserTest {
 
         assertEquals(expectedMedia, sources.single().url)
     }
+
+    @Test fun reusesDirectVideoFromMainPageWithoutBypassingCommentaryFilter() {
+        val media = """<video src="https://cdn.example/game.m3u8"></video>"""
+        val page = PlaybackPageParser.extractPlaybackPage(media, pageUrl)
+        assertEquals("https://cdn.example/game.m3u8", page.directSources.single().url)
+        assertEquals(pageUrl, page.directSources.single().referer)
+        val blocked = PlaybackPageParser.extractPlaybackPage(
+            media + """<a data-play="/play/sm.html?id=412">主播解说①</a>""", pageUrl)
+        assertTrue(blocked.hasFilteredCommentary)
+        assertTrue(blocked.directSources.isEmpty())
+    }
 }

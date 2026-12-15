@@ -96,7 +96,10 @@ object PlaybackPageParser {
         val result = PlaybackPage(
             pageUrl = pageUrl,
             subLines = subLines.toList(),
-            hasFilteredCommentary = hasFilteredCommentary
+            hasFilteredCommentary = hasFilteredCommentary,
+            directSources = if (subLines.isEmpty() && !hasFilteredCommentary) {
+                extractVideoSources(html, pageUrl)
+            } else emptyList()
         )
         Log.d(TAG, "extractPlaybackPage subLines=${result.subLines.map { it.label }}")
         return result

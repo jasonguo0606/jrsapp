@@ -115,7 +115,7 @@ private fun LazyListScope.linePicker(state: PlayerUiState, vm: PlayerViewModel, 
     val current = state.confirmed
     item {
         Choice("自动选择", target.automatic, if (target.automatic) "已开启" else "",
-            subtitle = "当前主线路内自动尝试直播源") {
+            subtitle = "播放失败时自动尝试其他直播源和主线路") {
             vm.selectAuto()
             dismiss()
         }

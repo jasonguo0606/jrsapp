@@ -22,12 +22,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.Player
 import androidx.media3.common.VideoSize
@@ -61,21 +58,13 @@ fun PlayerScreen(event: PlaybackEvent, onMatchChanged: (Match) -> Unit, onBack: 
     var mode by remember {
         mutableStateOf(PictureMode.entries.find { it.name == prefs.getString("picture", null) } ?: PictureMode.Fit)
     }
-    val player = rememberNativePlayer(state.display, vm, !paused && !state.casting) {
+    ObservePlaybackEnvironment(vm, paused)
+    val player = rememberNativePlayer(state, vm, !paused && !state.casting) {
         paused = true
         detached = true
     }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(state.confirmed?.match) {
         state.confirmed?.match?.let(onMatchChanged)
-    }
-    LaunchedEffect(state.switching, target.attempt, state.casting, lifecycle) {
-        if (state.switching && !state.casting) {
-            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-                delay(if (target.source == null) 25_000 else 15_000)
-                vm.onSwitchTimeout(target.attempt)
-            }
-        }
     }
     LaunchedEffect(detached) {
         if (detached) {
@@ -147,14 +136,21 @@ fun PlayerScreen(event: PlaybackEvent, onMatchChanged: (Match) -> Unit, onBack: 
                     modifier = Modifier.padding(horizontal = 20.dp)
                 ) {
                     Text(state.errorMessage.orEmpty(), color = JrsColors.TextSecondary, fontSize = 13.sp, maxLines = 2)
-                    Button(onClick = vm::retry, colors = ButtonDefaults.buttonColors(containerColor = JrsColors.Accent)) {
-                        Text("重试", color = JrsColors.OnAccent)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = vm::retry, colors = ButtonDefaults.buttonColors(containerColor = JrsColors.Accent)) {
+                            Text("重试", color = JrsColors.OnAccent)
+                        }
+                        if (!target.automatic && target.match != null) {
+                            OutlinedButton(onClick = vm::selectAuto) { Text("自动选线", color = Color.White) }
+                        }
                     }
                 }
-                else -> CircularProgressIndicator(Modifier.size(30.dp), color = JrsColors.Accent)
+                !state.waitingForNetwork && !paused -> CircularProgressIndicator(Modifier.size(30.dp), color = JrsColors.Accent)
             }
             val message = when {
                 detached -> "耳机已断开，播放已暂停"
+                state.waitingForNetwork && !paused -> "网络已断开，等待恢复…"
+                state.recoveryMessage != null && !paused -> state.recoveryMessage
                 state.switching -> if (target.match?.id != state.confirmed?.match?.id) "正在切换比赛…" else "正在切换线路…"
                 state.notice != null -> state.notice
                 full && state.castMessage != null -> state.castMessage
@@ -249,8 +245,14 @@ private fun BasketballDetails(match: Match, state: PlayerUiState, vm: PlayerView
     Spacer(Modifier.height(20.dp))
     PlayerSectionHeader("主线路", trailing = "共 ${match.streamUrls.size} 条")
     Spacer(Modifier.height(12.dp))
-    MainLineGrid(match.streamUrls, target.line, vm::selectLine)
-    if (state.loadingPlaybackPage) {
+    val status = when {
+        state.errorMessage != null -> "未连接"
+        state.confirmed?.attempt == target.attempt -> "当前"
+        state.waitingForNetwork -> "等待网络"
+        else -> "已选择"
+    }
+    MainLineGrid(match.streamUrls, target.line, status, vm::selectLine)
+    if (state.loadingPlaybackPage && !state.waitingForNetwork) {
         Text("正在加载直播源…", color = JrsColors.TextMuted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
     } else if (target.subLines.isNotEmpty()) {
         Spacer(Modifier.height(24.dp))
@@ -259,6 +261,6 @@ private fun BasketballDetails(match: Match, state: PlayerUiState, vm: PlayerView
         SubLineList(target.subLines, target.sub, vm::selectSubLine)
     }
     Spacer(Modifier.height(24.dp))
-    PlaybackTip(target.subLines.isNotEmpty())
+    if (!state.casting && !state.castingInProgress) PlaybackTip(target.automatic, vm::selectAuto)
     Spacer(Modifier.height(24.dp).navigationBarsPadding())
 }

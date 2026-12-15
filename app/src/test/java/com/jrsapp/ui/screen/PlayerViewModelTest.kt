@@ -49,9 +49,15 @@ class PlayerViewModelTest {
             .code(code).message("test").body(body.toResponseBody()).build()
     }.build()
 
+    private fun player(vararg ids: String, active: Boolean = true): PlayerViewModel {
+        val lines = ids.mapIndexed { index, id -> match(id).streamUrls.first().copy(label = "线路 ${index + 1}") }
+        val event = PlaybackEvent.Basketball(match(ids.first()).copy(streamUrls = lines))
+        return PlayerViewModel(event, PlaybackRepository(client),
+            DlnaRepository(RuntimeEnvironment.getApplication()), initiallyActive = active)
+    }
+
     private fun start(): PlayerViewModel {
-        val vm = PlayerViewModel(PlaybackEvent.Basketball(match("1")), PlaybackRepository(client),
-            DlnaRepository(RuntimeEnvironment.getApplication()))
+        val vm = player("1", "404")
         await { vm.uiState.value.target.source != null }
         vm.onFirstFrame(vm.uiState.value.target.attempt)
         return vm
@@ -98,7 +104,7 @@ class PlayerViewModelTest {
         vm.switchMatch(match("3"))
         await { vm.uiState.value.target.source != null }
         val delayed = vm.uiState.value.target.attempt
-        vm.onSwitchTimeout(delayed)
+        vm.onPlaybackError(delayed, firstFrameTimeout = true)
         vm.onFirstFrame(delayed)
         assertEquals(original, vm.uiState.value.target)
         assertNull(vm.uiState.value.previousMatch)
@@ -115,7 +121,7 @@ class PlayerViewModelTest {
         await { vm.uiState.value.webRequest != null }
         val second = vm.uiState.value.webRequest!!
         assertNotEquals(first, second)
-        vm.onSwitchTimeout(staleAttempt)
+        vm.onPlaybackError(staleAttempt, firstFrameTimeout = true)
         vm.onWebPlayerSource(first, "https://cdn.example/stale.m3u8")
         shadowOf(Looper.getMainLooper()).idle()
         assertEquals(second, vm.uiState.value.webRequest)
@@ -137,5 +143,136 @@ class PlayerViewModelTest {
         vm.selectAuto()
         assertTrue(vm.uiState.value.confirmed!!.automatic)
         assertEquals(1, vm.uiState.value.confirmed?.sub)
+    }
+
+    @Test fun badPrimaryPageIsSkippedAndOnlyFirstFrameCommitsTheBackup() {
+        val vm = player("404", "404", "3")
+        await { vm.uiState.value.target.source != null }
+        val ready = vm.uiState.value
+        assertEquals(2, ready.target.line)
+        assertNull(ready.confirmed)
+        assertNotNull(ready.recoveryMessage)
+        vm.onFirstFrame(ready.target.attempt)
+        assertEquals(2, vm.uiState.value.confirmed?.line)
+        assertNull(vm.uiState.value.recoveryMessage)
+    }
+
+    @Test fun retriesOnceThenExhaustsSubLinesBeforeChangingPrimaryAndStops() {
+        val vm = player("9", "3", "404")
+        val routes = listOf(0 to 0, 0 to 0, 0 to 1, 0 to 1, 1 to -1, 1 to -1)
+        for (route in routes) {
+            await { vm.uiState.value.target.source != null }
+            val target = vm.uiState.value.target
+            assertEquals(route, target.line to target.sub)
+            vm.onFirstFrame(target.attempt)
+            vm.onPlaybackError(target.attempt)
+            vm.onPlaybackError(target.attempt)
+        }
+        await { vm.uiState.value.errorMessage != null }
+        assertNull(vm.uiState.value.confirmed)
+        assertNull(vm.uiState.value.display)
+        assertNull(vm.uiState.value.recoveryMessage)
+    }
+
+    @Test fun manualMainDoesNotSilentlyChangeEvenWhenOtherLinesWork() {
+        val vm = player("1", "3")
+        await { vm.uiState.value.target.source != null }
+        vm.selectLine(1)
+        repeat(2) {
+            await { vm.uiState.value.target.source != null }
+            val selected = vm.uiState.value.target
+            assertFalse(selected.automatic)
+            vm.onFirstFrame(selected.attempt)
+            vm.onPlaybackError(selected.attempt)
+        }
+        await { vm.uiState.value.errorMessage != null }
+        assertEquals(1, vm.uiState.value.target.line)
+        vm.selectAuto()
+        await { vm.uiState.value.target.source != null }
+        assertTrue(vm.uiState.value.target.automatic)
+    }
+
+    @Test fun offlineAndBackgroundDoNotConsumeRetriesOrReplaceAHealthyStream() {
+        val vm = player("1", "3", active = false)
+        vm.setPlaybackEnvironment(playing = true, connected = false)
+        assertTrue(vm.uiState.value.waitingForNetwork)
+        assertNull(vm.uiState.value.target.source)
+        vm.setPlaybackEnvironment(playing = true, connected = true)
+        await { vm.uiState.value.target.source != null }
+        val attempt = vm.uiState.value.target.attempt
+        vm.onFirstFrame(attempt)
+        vm.setPlaybackEnvironment(playing = true, connected = false)
+        vm.setPlaybackEnvironment(playing = true, connected = true)
+        assertEquals(attempt, vm.uiState.value.target.attempt)
+        vm.setPlaybackEnvironment(playing = false, connected = true)
+        vm.onPlaybackError(attempt)
+        assertEquals(attempt, vm.uiState.value.confirmed?.attempt)
+        vm.setPlaybackEnvironment(playing = true, connected = false)
+        vm.onPlaybackError(attempt)
+        assertNull(vm.uiState.value.display)
+        assertTrue(vm.uiState.value.failedUrls.isEmpty())
+        vm.setPlaybackEnvironment(playing = false, connected = true)
+        assertNull(vm.uiState.value.target.source)
+        vm.setPlaybackEnvironment(playing = true, connected = true)
+        await { vm.uiState.value.target.source != null }
+        val after = vm.uiState.value
+        assertFalse(after.waitingForNetwork)
+        assertFalse(after.target.recovered)
+        assertEquals(0, after.target.line)
+        assertNotEquals(attempt, after.target.attempt)
+    }
+
+    @Test fun healthyPlaybackEarnsANewReconnectAndOldCallbacksCannotResetIt() {
+        val vm = start()
+        val first = vm.uiState.value.target.attempt
+        vm.onPlaybackError(first)
+        await { vm.uiState.value.target.source != null }
+        val second = vm.uiState.value.target.attempt
+        vm.onFirstFrame(second)
+        vm.onPlaybackStable(first)
+        assertTrue(vm.uiState.value.target.recovered)
+        vm.onPlaybackStable(second)
+        assertFalse(vm.uiState.value.target.recovered)
+        vm.onPlaybackError(second)
+        await { vm.uiState.value.target.source != null }
+        assertEquals(0, vm.uiState.value.target.line)
+        assertTrue(vm.uiState.value.target.recovered)
+    }
+
+    @Test fun goingOfflineCancelsLookupAndStaleWebResultCannotWinOnReconnect() {
+        val vm = player("8", "3")
+        await { vm.uiState.value.webRequest != null }
+        val web = vm.uiState.value.webRequest!!
+        vm.setPlaybackEnvironment(playing = true, connected = false)
+        assertNull(vm.uiState.value.webRequest)
+        vm.setPlaybackEnvironment(playing = true, connected = true)
+        await { vm.uiState.value.webRequest != null }
+        val replacement = vm.uiState.value.webRequest
+        assertNotEquals(web, replacement)
+        vm.onWebPlayerSource(web, "https://cdn.example/late.m3u8")
+        shadowOf(Looper.getMainLooper()).idle()
+        assertEquals(replacement, vm.uiState.value.webRequest)
+        vm.setPlaybackEnvironment(playing = false, connected = true)
+    }
+
+    @Test fun firstFrameTimeoutSkipsASecondWaitWhenABackupExists() {
+        val vm = player("1", "3")
+        await { vm.uiState.value.target.source != null }
+        val old = vm.uiState.value.target.attempt
+        vm.onPlaybackError(old, firstFrameTimeout = true)
+        await { vm.uiState.value.target.source != null }
+        vm.onFirstFrame(old)
+        assertNull(vm.uiState.value.confirmed)
+        assertEquals(1, vm.uiState.value.target.line)
+        assertFalse(vm.uiState.value.target.recovered)
+    }
+
+    @Test fun firstFrameTimeoutOnTheOnlyRouteRetriesJustOnce() {
+        val vm = player("1")
+        repeat(2) {
+            await { vm.uiState.value.target.source != null }
+            vm.onPlaybackError(vm.uiState.value.target.attempt, firstFrameTimeout = true)
+        }
+        assertNotNull(vm.uiState.value.errorMessage)
     }
 }

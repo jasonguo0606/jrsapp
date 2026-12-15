@@ -47,6 +47,8 @@ internal data class PlayerUiState(
     val confirmed: PlaybackSelection? = null,
     val previousMatch: Match? = null,
     val loadingPlaybackPage: Boolean = false,
+    val waitingForNetwork: Boolean = false,
+    val recoveryMessage: String? = null,
     val webRequest: WebRequest? = null,
     val errorMessage: String? = null,
     val notice: String? = null,
@@ -65,7 +67,8 @@ internal data class PlayerUiState(
 internal class PlayerViewModel(
     event: PlaybackEvent,
     private val playbackRepository: PlaybackRepository = PlaybackRepository(),
-    private val dlnaRepository: DlnaRepository
+    private val dlnaRepository: DlnaRepository,
+    initiallyActive: Boolean = true
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(PlayerUiState(PlaybackSelection(event)))
     val uiState = _uiState.asStateFlow()
@@ -74,7 +77,29 @@ internal class PlayerViewModel(
     private var sequence = 0L
     private var webResult: CompletableDeferred<String>? = null
 
-    init { start(state.target, loadPage = event is PlaybackEvent.Basketball) }
+    private val recovery = PlaybackRecovery()
+    private var active = initiallyActive
+    private var online = true
+
+    init { start(state.target) }
+
+    // Keep a healthy buffered stream alive across a network handoff. Only unfinished
+    // lookups or a player that actually failed need a new address on return.
+    fun setPlaybackEnvironment(playing: Boolean, connected: Boolean) {
+        val wasReady = active && online
+        active = playing
+        online = connected
+        val ready = active && online
+        recovery.setRunning(ready)
+        _uiState.update { it.copy(waitingForNetwork = !online && !it.casting && it.errorMessage == null) }
+        if (ready == wasReady || state.casting || state.target.source != null || state.errorMessage != null) return
+        if (ready) {
+            start(state.target, fresh = false)
+        } else {
+            request?.cancel()
+            _uiState.update { it.copy(webRequest = null) }
+        }
+    }
 
     fun switchMatch(match: Match) {
         if (state.casting || state.castingInProgress || state.target.match == null) return
@@ -84,14 +109,17 @@ internal class PlayerViewModel(
             cancelSwitch()
             return
         }
-        start(PlaybackSelection(PlaybackEvent.Basketball(match)), loadPage = true)
+        start(PlaybackSelection(PlaybackEvent.Basketball(match)))
     }
 
     fun selectLine(index: Int) {
         val selection = state.target
         if (index !in selection.event.lines.indices || state.castingInProgress) return
-        if (index == selection.line && state.errorMessage == null) return
-        start(PlaybackSelection(selection.event, line = index), loadPage = true)
+        if (index == selection.line && state.errorMessage == null) {
+            if (selection.source != null) setAutomatic(false)
+            return
+        }
+        start(PlaybackSelection(selection.event, line = index, automatic = false))
     }
 
     fun selectSubLine(index: Int) {
@@ -113,76 +141,87 @@ internal class PlayerViewModel(
 
     fun selectAuto() {
         if (state.castingInProgress) return
-        if (state.target.source != null) setAutomatic(true) else {
-            setAutomatic(true)
-            retry()
-        }
+        setAutomatic(true)
+        if (state.target.source == null) retry()
     }
 
     fun retry() {
         val target = state.target
         val sub = if (target.automatic && target.subLines.isNotEmpty()) 0 else target.sub
-        start(target.copy(sub = sub, recovered = false),
-            loadPage = target.match != null && target.subLines.isEmpty())
+        start(target.copy(sub = sub, recovered = false))
     }
 
     fun cancelSwitch() {
         val original = state.confirmed ?: return
         request?.cancel()
-        _uiState.update { it.copy(target = original, webRequest = null, loadingPlaybackPage = false, notice = null) }
+        recovery.reset()
+        _uiState.update { it.copy(target = original, webRequest = null, loadingPlaybackPage = false,
+            recoveryMessage = null, notice = null) }
     }
 
     fun clearNotice() = _uiState.update { it.copy(notice = null) }
 
     // Only one resolution job owns the pending selection. Cancellation also closes its HTTP call.
-    private fun start(selection: PlaybackSelection, loadPage: Boolean = false) {
+    private fun start(selection: PlaybackSelection, fresh: Boolean = true) {
         request?.cancel()
-        // A second tap while the previous page is loading gets its own timeout as well.
-        val initial = selection.resolving().copy(attempt = ++sequence)
-        _uiState.update {
-            it.copy(target = initial, webRequest = null, loadingPlaybackPage = loadPage,
-                errorMessage = null, notice = null)
-        }
+        if (fresh) recovery.reset()
+        val initial = pending(selection, recovering = !fresh && (state.target.source != null || state.recoveryMessage != null))
+        if ((!active || !online) && !state.casting) return
         request = viewModelScope.launch {
-            try {
-                var next = initial
-                if (loadPage) {
-                    val url = initial.page?.url ?: error("未找到对应直播线路")
-                    val page = playbackRepository.loadPlaybackPage(url).getOrThrow()
-                    if (page.subLines.isEmpty() && page.hasFilteredCommentary) {
-                        error("当前比赛没有可用的非主播解说线路")
-                    }
-                    if (page.subLines.isNotEmpty()) next = next.copy(subLines = page.subLines, sub = 0)
-                }
-                while (true) {
-                    currentCoroutineContext().ensureActive()
-                    _uiState.update { it.copy(target = next, loadingPlaybackPage = false, webRequest = null) }
-                    val url = next.page?.url ?: error("未找到对应直播线路")
-                    try {
-                        val sources = resolve(url)
-                        currentCoroutineContext().ensureActive()
-                        if (sources.isEmpty()) error("当前线路未解析到可播放视频源")
-                        activate(next.copy(sources = sources))
-                        return@launch
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        markFailed(url)
-                        next = next.following() ?: throw e
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
+            var next = initial
+            while (true) {
                 currentCoroutineContext().ensureActive()
-                fail(e.message ?: "加载线路失败，请重试或换线")
+                try {
+                    if (next.match != null && next.sub < 0) {
+                        val url = next.page?.url ?: error("未找到对应直播线路")
+                        val page = withTimeoutOrNull(8_000) {
+                            playbackRepository.loadPlaybackPage(url).getOrThrow()
+                        } ?: error("线路加载超时")
+                        if (page.subLines.isEmpty() && page.hasFilteredCommentary) {
+                            error("没有可用的非主播解说线路")
+                        }
+                        if (page.directSources.isNotEmpty()) {
+                            activate(next.copy(sources = page.directSources))
+                            return@launch
+                        }
+                        if (page.subLines.isNotEmpty()) next = next.copy(subLines = page.subLines, sub = 0)
+                        _uiState.update { it.copy(target = next, loadingPlaybackPage = false) }
+                    }
+                    val url = next.page?.url ?: error("未找到对应直播线路")
+                    val sources = withTimeoutOrNull(12_000) { resolve(url) }.orEmpty()
+                    currentCoroutineContext().ensureActive()
+                    if (sources.isEmpty()) error("未找到可播放视频源")
+                    activate(next.copy(sources = sources))
+                    return@launch
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    currentCoroutineContext().ensureActive()
+                    next.page?.let { markFailed(it.url) }
+                    val alternate = if (state.casting || state.castingInProgress) null else recovery.next(next)
+                    if (alternate == null || !recovery.allowAttempt()) {
+                        fail("直播源暂不可用，请重试或切换线路")
+                        return@launch
+                    }
+                    next = pending(alternate, recovering = true)
+                }
             }
         }
     }
 
-    private fun PlaybackSelection.following(): PlaybackSelection? =
-        if (automatic && sub >= 0 && sub + 1 < subLines.size)
-            copy(sub = sub + 1, recovered = false) else null
+    private fun pending(selection: PlaybackSelection, recovering: Boolean): PlaybackSelection {
+        val next = selection.resolving().copy(attempt = ++sequence)
+        _uiState.update {
+            it.copy(target = next, webRequest = null, loadingPlaybackPage = next.match != null && next.sub < 0,
+                waitingForNetwork = !online && !it.casting, errorMessage = null, notice = null,
+                recoveryMessage = when {
+                    !recovering -> null
+                    next.recovered || next.match == null -> "正在重新连接…"
+                    else -> "正在尝试${next.page?.label.orEmpty()}…"
+                })
+        }
+        return next
+    }
 
     private suspend fun resolve(url: String): List<VideoSource> {
         val path = runCatching { URI(url).path.orEmpty().lowercase() }.getOrDefault("")
@@ -194,7 +233,7 @@ internal class PlayerViewModel(
         webResult = result
         _uiState.update { it.copy(webRequest = web) }
         try {
-            val encrypted = withTimeoutOrNull(15_000) { result.await() } ?: error("当前线路获取播放地址超时")
+            val encrypted = result.await()
             return PlaybackPageParser.extractVideoSources("", encrypted).take(1).map { it.copy(referer = null) }
         } finally {
             if (webResult === result) webResult = null
@@ -221,30 +260,58 @@ internal class PlayerViewModel(
         _uiState.update { old ->
             val previous = old.confirmed?.match?.takeIf { it.id != selection.match?.id }
             old.copy(confirmed = selection, previousMatch = previous ?: old.previousMatch,
+                recoveryMessage = null,
                 failedUrls = old.failedUrls - selection.page?.url.orEmpty(),
                 notice = if (previous != null) selection.event.title else old.notice)
         }
     }
 
-    fun onPlaybackError(attempt: Long) {
-        val selection = state.target
-        if (attempt != selection.attempt || selection.source == null) return
-        // A failed current stream is no longer a viable rollback destination.
-        if (state.confirmed?.attempt == attempt) _uiState.update { it.copy(confirmed = null) }
-        when {
-            !selection.recovered -> start(selection.copy(recovered = true))
-            selection.sources.size > 1 -> activate(selection.copy(sources = selection.sources.drop(1)))
-            else -> {
-                selection.page?.let { markFailed(it.url) }
-                selection.following()?.let { start(it) } ?: fail("当前线路视频连接失败，请重试或切换线路")
-            }
+    fun onPlaybackStable(attempt: Long) {
+        if (state.confirmed?.attempt != attempt || state.target.attempt != attempt) return
+        recovery.reset()
+        if (state.target.recovered) _uiState.update {
+            val stable = it.target.copy(recovered = false)
+            it.copy(target = stable, confirmed = stable)
         }
     }
 
-    fun onSwitchTimeout(attempt: Long) {
-        if (state.switching && state.target.attempt == attempt) {
-            request?.cancel()
+    fun onPlaybackError(attempt: Long, firstFrameTimeout: Boolean = false) {
+        val selection = state.target
+        if (attempt != selection.attempt || selection.source == null ||
+            !active || state.casting || state.castingInProgress) return
+        if (firstFrameTimeout && state.switching && online) {
             fail("切换超时")
+            return
+        }
+        // A failed current stream is no longer a viable rollback destination.
+        if (state.confirmed?.attempt == attempt) _uiState.update { it.copy(confirmed = null) }
+        if (!online) {
+            start(selection, fresh = false)
+            return
+        }
+        if (!recovery.allowAttempt()) {
+            fail("多次连接失败，请重试或切换线路")
+            return
+        }
+
+        // Refresh a broken stream once. If it never produced video, prefer a backup
+        // over spending another first-frame timeout on the same address.
+        if (!selection.recovered && !firstFrameTimeout) {
+            start(selection.copy(recovered = true), fresh = false)
+            return
+        }
+        if (selection.sources.size > 1) {
+            activate(selection.copy(sources = selection.sources.drop(1), recovered = true))
+            return
+        }
+        val next = recovery.next(selection)
+        when {
+            next != null -> {
+                selection.page?.let { markFailed(it.url) }
+                start(next, fresh = false)
+            }
+            !selection.recovered -> start(selection.copy(recovered = true), fresh = false)
+            else -> fail("直播连接失败，请重试或切换线路")
         }
     }
 
@@ -252,9 +319,11 @@ internal class PlayerViewModel(
 
     private fun fail(message: String) {
         val old = state.confirmed
+        recovery.reset()
         state.target.page?.let { markFailed(it.url) }
         _uiState.update {
             it.copy(target = old ?: it.target.resolving(), webRequest = null, loadingPlaybackPage = false,
+                recoveryMessage = null, waitingForNetwork = false,
                 notice = if (old != null) "切换失败，已返回原线路" else null,
                 errorMessage = when {
                     old != null -> null
@@ -324,5 +393,5 @@ internal class PlayerViewModelFactory(
 ) : ViewModelProvider.Factory {
     @Suppress("UNCHECKED_CAST")
     override fun <T : ViewModel> create(modelClass: Class<T>): T =
-        PlayerViewModel(event, dlnaRepository = dlnaRepository) as T
+        PlayerViewModel(event, dlnaRepository = dlnaRepository, initiallyActive = false) as T
 }

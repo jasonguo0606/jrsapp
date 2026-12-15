@@ -180,7 +180,7 @@ internal fun PlayerSectionHeader(title: String, trailing: String? = null) {
 }
 
 @Composable
-internal fun MainLineGrid(lines: List<StreamLink>, selectedIndex: Int, onSelect: (Int) -> Unit) {
+internal fun MainLineGrid(lines: List<StreamLink>, selectedIndex: Int, status: String, onSelect: (Int) -> Unit) {
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -191,6 +191,7 @@ internal fun MainLineGrid(lines: List<StreamLink>, selectedIndex: Int, onSelect:
                     MainLineTile(
                         label = link.label,
                         selected = index == selectedIndex,
+                        status = status,
                         onClick = { onSelect(index) },
                         modifier = Modifier.weight(1f)
                     )
@@ -202,7 +203,7 @@ internal fun MainLineGrid(lines: List<StreamLink>, selectedIndex: Int, onSelect:
 }
 
 @Composable
-private fun MainLineTile(label: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier) {
+private fun MainLineTile(label: String, selected: Boolean, status: String, onClick: () -> Unit, modifier: Modifier) {
     Column(
         modifier = modifier
             .height(64.dp)
@@ -220,7 +221,7 @@ private fun MainLineTile(label: String, selected: Boolean, onClick: () -> Unit, 
             fontSize = 15.sp,
             fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
         )
-        if (selected) Text("当前", color = JrsColors.OnAccent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+        if (selected) Text(status, color = JrsColors.OnAccent, fontSize = 11.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -275,22 +276,25 @@ private fun SubLineRow(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun PlaybackTip(hasSubLines: Boolean) {
+internal fun PlaybackTip(automatic: Boolean, onAuto: () -> Unit) {
     Row(
         modifier = Modifier
             .padding(horizontal = 16.dp)
             .fillMaxWidth()
             .clip(TileShape)
             .background(JrsColors.CompactCard)
+            .then(if (automatic) Modifier else Modifier.clickable(role = Role.Button, onClick = onAuto))
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(Icons.Outlined.Info, contentDescription = null, tint = JrsColors.TextMuted, modifier = Modifier.size(20.dp))
         Text(
-            text = if (hasSubLines) "画面卡顿时，先换直播源，再换主线路" else "画面卡顿时，可以切换主线路",
+            text = if (automatic) "播放中断时会自动重连，必要时切换线路" else "已固定手选线路",
             color = JrsColors.TextSecondary,
-            fontSize = 13.sp
+            fontSize = 13.sp,
+            modifier = Modifier.weight(1f)
         )
+        if (!automatic) Text("恢复自动选线", color = JrsColors.Accent, fontSize = 13.sp)
     }
 }

@@ -47,7 +47,7 @@ internal fun PlayerControls(
     var panel by remember(full) { mutableStateOf<PlayerPanel?>(null) }
     var delayed by remember(player) { mutableStateOf(false) }
     val live = state.display?.source?.type != VideoSourceType.MP4
-    val canPlay = player != null && !state.casting
+    val canPlay = (player != null || paused) && !state.casting
     val error = state.errorMessage != null
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(player, paused, live, lifecycle) {
@@ -76,9 +76,9 @@ internal fun PlayerControls(
         visible = true
     }
     val toggle: () -> Unit = {
-        if (player != null && !state.casting && !locked) {
-            if (!paused) player.pause()
-            if (paused && player.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
+        if (canPlay && !locked) {
+            if (!paused) player?.pause()
+            if (paused && player?.playbackState == Player.STATE_ENDED) player.seekToDefaultPosition()
             onPause(!paused)
             visible = true
         }
@@ -110,20 +110,18 @@ internal fun PlayerControls(
                             Icon(if (paused) Icons.Default.PlayArrow else Icons.Default.Pause,
                                 if (paused) "播放" else "暂停", tint = Color.White, modifier = Modifier.size(28.dp))
                         }
-                        if (live) {
+                        if (live && player != null) {
                             if (delayed || paused) {
                                 ControlText("回到直播", color = JrsColors.Accent) {
-                                    if (player != null) {
-                                        if (player.isCurrentMediaItemLive && player.isCurrentMediaItemSeekable) {
-                                            player.seekToDefaultPosition()
-                                        } else {
-                                            player.currentMediaItem?.let { player.setMediaItem(it) }
-                                            player.prepare()
-                                        }
-                                        onPause(false)
-                                        player.play()
-                                        delayed = false
+                                    if (player.isCurrentMediaItemLive && player.isCurrentMediaItemSeekable) {
+                                        player.seekToDefaultPosition()
+                                    } else {
+                                        player.currentMediaItem?.let { player.setMediaItem(it) }
+                                        player.prepare()
                                     }
+                                    onPause(false)
+                                    player.play()
+                                    delayed = false
                                 }
                             } else {
                                 Box(Modifier.size(7.dp).background(JrsColors.Accent, CircleShape))

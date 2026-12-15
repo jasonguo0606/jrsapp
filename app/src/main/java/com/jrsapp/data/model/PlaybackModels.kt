@@ -3,7 +3,8 @@ package com.jrsapp.data.model
 data class PlaybackPage(
     val pageUrl: String,
     val subLines: List<StreamLink>,
-    val hasFilteredCommentary: Boolean = false
+    val hasFilteredCommentary: Boolean = false,
+    val directSources: List<VideoSource> = emptyList()
 )
 
 enum class VideoSourceType {

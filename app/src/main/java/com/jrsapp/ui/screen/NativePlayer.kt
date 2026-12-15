@@ -3,7 +3,12 @@ package com.jrsapp.ui.screen
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.ViewGroup
 import android.webkit.WebChromeClient
@@ -21,6 +26,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -29,7 +35,9 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.jrsapp.data.model.VideoSource
+import kotlinx.coroutines.delay
 import java.io.ByteArrayInputStream
+import java.util.concurrent.atomic.AtomicLong
 
 private const val PLAYER_TAG = "NativePlayer"
 
@@ -87,15 +95,58 @@ internal fun WebResolver(web: WebRequest, viewModel: PlayerViewModel) {
 }
 
 @Composable
+internal fun ObservePlaybackEnvironment(vm: PlayerViewModel, paused: Boolean) {
+    val context = LocalContext.current.applicationContext
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val connectivity = remember(context) { context.getSystemService(ConnectivityManager::class.java) }
+    DisposableEffect(vm, lifecycle, paused) {
+        var disposed = false
+        var currentNetwork = connectivity?.activeNetwork
+        var registered = false
+        fun update() {
+            if (!disposed) vm.setPlaybackEnvironment(
+                playing = !paused && lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED),
+                connected = !registered || currentNetwork != null
+            )
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                currentNetwork = network
+                update()
+            }
+
+            override fun onLost(network: Network) {
+                if (currentNetwork != network) return
+                currentNetwork = null
+                update()
+            }
+        }
+        val observer = LifecycleEventObserver { _, _ -> update() }
+        registered = connectivity != null && runCatching {
+            connectivity.registerDefaultNetworkCallback(callback, Handler(Looper.getMainLooper()))
+        }.isSuccess
+        lifecycle.addObserver(observer)
+        update()
+        onDispose {
+            disposed = true
+            lifecycle.removeObserver(observer)
+            if (registered) connectivity?.unregisterNetworkCallback(callback)
+        }
+    }
+}
+
+@Composable
 internal fun rememberNativePlayer(
-    selection: PlaybackSelection?,
+    state: PlayerUiState,
     viewModel: PlayerViewModel,
     shouldPlay: Boolean,
     onHeadphonesDisconnected: () -> Unit
 ): ExoPlayer? {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val selection = state.display
     val source = selection?.source
+    val frames = remember(selection?.attempt) { AtomicLong() }
     val play by rememberUpdatedState(shouldPlay)
     val disconnected by rememberUpdatedState(onHeadphonesDisconnected)
     val player = remember(selection?.attempt) {
@@ -114,15 +165,19 @@ internal fun rememberNativePlayer(
                     mediaMimeType(videoSource)?.let(mediaItemBuilder::setMimeType)
                     setMediaItem(mediaItemBuilder.build())
                     setHandleAudioBecomingNoisy(true)
+                    // Renderer thread. Count video progress without invalidating Compose per frame.
+                    setVideoFrameMetadataListener { _, _, _, _ ->
+                        if (frames.get() != 0L) frames.incrementAndGet()
+                    }
                     addListener(object : Player.Listener {
                         override fun onRenderedFirstFrame() {
                             Log.d(PLAYER_TAG, "renderedFirstFrame")
+                            frames.compareAndSet(0L, 1L)
                             viewModel.onFirstFrame(selection.attempt)
                         }
 
                         override fun onPlayerError(error: PlaybackException) {
                             Log.e(PLAYER_TAG, "playerError code=${error.errorCodeName}")
-                            viewModel.onPlaybackError(selection.attempt)
                         }
 
                         override fun onPlayWhenReadyChanged(ready: Boolean, reason: Int) {
@@ -163,6 +218,34 @@ internal fun rememberNativePlayer(
         }
         LaunchedEffect(player, shouldPlay) {
             player.playWhenReady = shouldPlay && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+        }
+        val monitor = shouldPlay && !state.castingInProgress && selection?.attempt == state.target.attempt
+        LaunchedEffect(player, monitor, lifecycleOwner) {
+            if (!monitor || selection == null) return@LaunchedEffect
+            lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                val watchdog = PlaybackWatchdog(SystemClock.elapsedRealtime())
+                while (true) {
+                    delay(500)
+                    if (player.playerError != null ||
+                        (player.playbackState == Player.STATE_ENDED && player.isCurrentMediaItemLive)) {
+                        viewModel.onPlaybackError(selection.attempt)
+                        break
+                    }
+                    if (player.playbackState == Player.STATE_ENDED && frames.get() > 0) continue
+                    val event = watchdog.sample(SystemClock.elapsedRealtime(), frames.get(),
+                        player.playbackState == Player.STATE_BUFFERING)
+                    when (event) {
+                        PlaybackWatchdog.Event.STABLE -> viewModel.onPlaybackStable(selection.attempt)
+                        PlaybackWatchdog.Event.NO_FIRST_FRAME, PlaybackWatchdog.Event.STALLED -> {
+                            Log.w(PLAYER_TAG, "playback timeout: $event")
+                            viewModel.onPlaybackError(selection.attempt,
+                                firstFrameTimeout = event == PlaybackWatchdog.Event.NO_FIRST_FRAME)
+                            break
+                        }
+                        null -> Unit
+                    }
+                }
+            }
         }
     }
     return player

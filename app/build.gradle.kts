@@ -23,7 +23,7 @@ android {
         create("preview") {
             initWith(getByName("release"))
             applicationIdSuffix = ".preview"
-            versionNameSuffix = "-beta.1"
+            versionNameSuffix = "-beta.2"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }
