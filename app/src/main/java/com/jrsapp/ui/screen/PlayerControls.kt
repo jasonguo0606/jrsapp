@@ -6,6 +6,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -64,13 +65,17 @@ internal fun PlayerControls(
             }
         }
     }
-    LaunchedEffect(visible, paused, panel, locked, error, player) {
-        if (visible && panel == null && (locked || (!paused && !error && player != null))) {
-            delay(3000)
+    val hideDelay = controlsHideDelayMillis(full, panel != null, paused, error, player != null)
+    // Loading, reconnecting and replacing the player must not restart the fullscreen timer.
+    LaunchedEffect(visible, hideDelay, locked, paused) {
+        if (visible && hideDelay != null) {
+            delay(hideDelay)
             visible = false
         }
     }
-    LaunchedEffect(error, paused) { if (error || paused) visible = true }
+    LaunchedEffect(full, error, paused) {
+        if (!full && (error || paused)) visible = true
+    }
     BackHandler(enabled = panel != null || locked) {
         if (panel != null) panel = null else locked = false
         visible = true
@@ -85,11 +90,29 @@ internal fun PlayerControls(
     }
 
     Box(Modifier.fillMaxSize()) {
-        if (!error || locked) {
+        if (full || !error) {
             PlayerGestures(full, locked, state.casting,
                 onSingle = { visible = !visible }, onDouble = toggle)
         }
-        if ((visible || (error && !locked)) && panel == null) {
+        // Keep retry actions above the tap surface even when the controls have timed out.
+        if (player == null && state.errorMessage != null && !locked) {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.align(Alignment.Center).padding(horizontal = 20.dp)
+            ) {
+                Text(state.errorMessage, color = JrsColors.TextSecondary, fontSize = 13.sp, maxLines = 2)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = vm::retry, colors = ButtonDefaults.buttonColors(containerColor = JrsColors.Accent)) {
+                        Text("重试", color = JrsColors.OnAccent)
+                    }
+                    if (!state.target.automatic) {
+                        OutlinedButton(onClick = vm::selectAuto) { Text("自动选线", color = Color.White) }
+                    }
+                }
+            }
+        }
+        if (visible && panel == null) {
             if (full) {
                 IconButton(
                     modifier = Modifier.align(Alignment.CenterStart).displayCutoutPadding()
@@ -101,6 +124,15 @@ internal fun PlayerControls(
                 }
             }
             if (!locked) {
+                if (full) {
+                    IconButton(
+                        onClick = onFullscreen,
+                        modifier = Modifier.align(Alignment.TopStart).displayCutoutPadding()
+                            .padding(start = 14.dp, top = 12.dp).background(Color.Black.copy(alpha = .62f), CircleShape)
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, "退出全屏", tint = Color.White)
+                    }
+                }
                 Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = .87f))))
                     .displayCutoutPadding().padding(start = 6.dp, end = 6.dp, top = 10.dp, bottom = if (full) 8.dp else 0.dp),

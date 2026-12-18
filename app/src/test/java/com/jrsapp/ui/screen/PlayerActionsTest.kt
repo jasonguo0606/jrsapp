@@ -2,10 +2,26 @@ package com.jrsapp.ui.screen
 
 import com.jrsapp.data.model.Match
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import java.time.Instant
 
 class PlayerActionsTest {
+    @Test fun fullscreenControlsAlwaysTimeOutAfterOneSecondUnlessADrawerIsOpen() {
+        val flags = listOf(false, true)
+        for (paused in flags) for (error in flags) for (player in flags) {
+            assertEquals(1_000L, controlsHideDelayMillis(true, false, paused, error, player))
+            assertNull(controlsHideDelayMillis(true, true, paused, error, player))
+        }
+    }
+
+    @Test fun portraitControlsKeepTheirExistingTimeoutAndStayVisibleWhenUnavailable() {
+        assertEquals(3_000L, controlsHideDelayMillis(false, false, false, false, true))
+        assertNull(controlsHideDelayMillis(false, false, true, false, true))
+        assertNull(controlsHideDelayMillis(false, false, false, true, true))
+        assertNull(controlsHideDelayMillis(false, false, false, false, false))
+    }
+
     @Test fun volumeAndBrightnessClampAtBothEnds() {
         assertEquals(1f, gestureLevel(.7f, -1200f, 1000), .001f)
         assertEquals(0f, gestureLevel(.5f, 900f, 1000), .001f)

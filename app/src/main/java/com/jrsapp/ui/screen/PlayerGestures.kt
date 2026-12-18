@@ -18,6 +18,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
@@ -42,6 +43,7 @@ internal fun PlayerGestures(
     val togglePlayback by rememberUpdatedState(onDouble)
     var level by remember(full, locked) { mutableStateOf<Level?>(null) }
     var dragging by remember(full, locked) { mutableStateOf(false) }
+    var videoHeight by remember { mutableIntStateOf(0) }
     LaunchedEffect(level, dragging) {
         if (level != null && !dragging) { delay(750); level = null }
     }
@@ -67,7 +69,7 @@ internal fun PlayerGestures(
         ) { change, delta ->
             change.consume()
             distance += delta
-            val value = gestureLevel(initial, distance, size.height)
+            val value = gestureLevel(initial, distance, videoHeight)
             if (left) {
                 activity.window.attributes = activity.window.attributes.apply {
                     screenBrightness = value.coerceAtLeast(.01f)
@@ -84,15 +86,22 @@ internal fun PlayerGestures(
             }
         }
     }
-    Box(Modifier.fillMaxSize().semantics {
+    // Only the inset surface receives the initial down. An edge swipe stays outside
+    // both detectors even after the finger moves into the middle of the video.
+    val safeArea = if (full) Modifier.windowInsetsPadding(
+        WindowInsets.safeGestures.union(WindowInsets.displayCutout)
+            .union(WindowInsets(left = 24.dp, top = 48.dp, right = 24.dp, bottom = 32.dp))
+    ) else Modifier
+    Box(Modifier.fillMaxSize().onSizeChanged { videoHeight = it.height }.semantics {
         contentDescription = if (locked) "显示解锁按钮" else "播放画面"
         onClick(label = "切换控制栏") { single(); true }
-    }.then(drag).pointerInput(full, locked, casting) {
-        detectTapGestures(
-            onTap = { single() },
-            onDoubleTap = if (locked || casting) null else ({ togglePlayback() })
-        )
     }, contentAlignment = Alignment.Center) {
+        Spacer(Modifier.matchParentSize().then(safeArea).then(drag).pointerInput(full, locked, casting) {
+            detectTapGestures(
+                onTap = { single() },
+                onDoubleTap = if (locked || casting) null else ({ togglePlayback() })
+            )
+        })
         level?.let { LevelIndicator(it) }
     }
 }

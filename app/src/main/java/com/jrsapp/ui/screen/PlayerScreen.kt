@@ -125,22 +125,8 @@ fun PlayerScreen(match: Match, onMatchChanged: (Match) -> Unit, onBack: () -> Un
             state.webRequest?.let { WebResolver(it, vm) }
             when {
                 player != null -> VideoSurface(player, mode)
-                state.errorMessage != null -> Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.padding(horizontal = 20.dp)
-                ) {
-                    Text(state.errorMessage.orEmpty(), color = JrsColors.TextSecondary, fontSize = 13.sp, maxLines = 2)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = vm::retry, colors = ButtonDefaults.buttonColors(containerColor = JrsColors.Accent)) {
-                            Text("重试", color = JrsColors.OnAccent)
-                        }
-                        if (!target.automatic) {
-                            OutlinedButton(onClick = vm::selectAuto) { Text("自动选线", color = Color.White) }
-                        }
-                    }
-                }
-                !state.waitingForNetwork && !paused -> CircularProgressIndicator(Modifier.size(30.dp), color = JrsColors.Accent)
+                state.errorMessage == null && !state.waitingForNetwork && !paused ->
+                    CircularProgressIndicator(Modifier.size(30.dp), color = JrsColors.Accent)
             }
             val message = when {
                 detached -> "耳机已断开，播放已暂停"

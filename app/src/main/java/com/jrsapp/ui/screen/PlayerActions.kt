@@ -20,6 +20,15 @@ internal fun pictureBounds(mode: PictureMode, width: Int, height: Int, videoWidt
 internal fun gestureLevel(start: Float, deltaY: Float, height: Int): Float =
     (start - deltaY / (.75f * height.coerceAtLeast(1))).coerceIn(0f, 1f)
 
+internal fun controlsHideDelayMillis(
+    full: Boolean, panelOpen: Boolean, paused: Boolean, hasError: Boolean, hasPlayer: Boolean
+): Long? = when {
+    panelOpen -> null
+    full -> 1_000L
+    paused || hasError || !hasPlayer -> null
+    else -> 3_000L
+}
+
 internal fun channelList(current: Match, previous: Match?, matches: List<Match>, now: Long): List<Match> {
     val schedule = MatchSchedule.sections(matches, now, MatchSchedule.SITE_ZONE)
     val ongoing = schedule.ongoing.filter { (it.startMillis ?: Long.MAX_VALUE) <= now }.map { it.match }
